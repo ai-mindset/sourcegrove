@@ -1,0 +1,696 @@
+import { createRequests } from "./requests.js";
+import { createModelChoices } from "./model-choices.js";
+import { createDraftSaver } from "./draft-save.js";
+const $ = id => document.getElementById(id);
+const main = $("content"), dialog = $("dialog"), body = $("dialog-body");
+let worker, workerFailed = false, uncertain = null;
+try { worker = new Worker("./worker.js", { type: "module" }); } catch { workerFailed = true; }
+let sequence = 0, generation = 0, libraryGeneration = 0, selected = null, catalog, page = 0, dialogDirty = false, reviewDirty = false, timer, dialogOrigin, dialogEpoch = 0, dialogBusy = false, questionDraft = "", modelBusy = false;
+let interactionGeneration = 0, dialogCleanup, viewCleanup;
+let modelTaskView = null, modelSourceView = null;
+for (const event of ["pointerdown", "keydown", "wheel", "touchmove"]) document.addEventListener(event, () => { interactionGeneration++; }, { capture: true, passive: true });
+const operation = (op, args = {}) => ({ op, id: crypto.randomUUID(), now: new Date().toISOString(), vaultId: catalog?.id, ...args });
+const requests = createRequests(worker, {
+  onUncertain: value => { value.origin = document.activeElement; uncertain = value; showUncertain(); },
+  onFailure: () => { workerFailed = true; main.setAttribute("aria-busy", "false"); say("The library stopped responding. Keep unsaved text before reloading."); },
+});
+function rpc(command, progress) {
+  if (workerFailed) return Promise.reject(Error("The library is unavailable. Keep unsaved text, then reload this page."));
+  if (uncertain && (command.id || command.op === "compile")) return Promise.reject(Error("Check the previous save before starting another change"));
+  return requests.send(command, progress);
+}
+if (worker) worker.onmessage = ({ data }) => requests.receive(data);
+if (worker) worker.onerror = () => requests.terminal(Error("The library stopped responding. Keep any unsaved text, then reload this page."));
+function canReturnFocus(node) { return node?.isConnected && node !== document.body && !node.disabled && !node.closest("[hidden], [inert], dialog:not([open])") && (!dialog.open || dialog.contains(node)); }
+function showUncertain() {
+  $("cancel-task").disabled = true;
+  clearTimeout(timer); const notice = dialog.open ? $("dialog-error") : $("notice"), waiting = uncertain;
+  delete notice.dataset.error;
+  if (notice === $("notice")) { notice.setAttribute("role", "status"); notice.setAttribute("aria-live", "polite"); }
+  const message = el("span", "The save outcome is uncertain. Your input is kept. ");
+  const check = button("Check whether it saved", async node => {
+    if (node.disabled || waiting !== uncertain) return; const ownedFocus = document.activeElement === node, interaction = interactionGeneration; node.disabled = true;
+    try {
+      const outcome = await rpc({ op: "outcome", operationId: waiting.operationId });
+      if (waiting !== uncertain) return;
+      const restoreFocus = ownedFocus && interactionGeneration === interaction && [node, document.body].includes(document.activeElement);
+      uncertain = null; $("cancel-task").disabled = false; notice.replaceChildren();
+      if (restoreFocus) (canReturnFocus(waiting.origin) ? waiting.origin : dialog.open ? $("close-dialog") : main).focus();
+      // Resume the original promise and its guarded success continuation. Never
+      // manufacture a fresh mutation after finding a completed receipt.
+      if (outcome.saved) waiting.request.resolve(outcome.result);
+      else waiting.request.reject(Error("The change was not saved. Your input is kept; you can submit it again."));
+    } catch (error) { message.textContent = error.message + " Your original input is kept. "; node.disabled = false; if (ownedFocus && interactionGeneration === interaction && document.activeElement === document.body) node.focus(); }
+  });
+  notice.replaceChildren(message, check); if (!["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) check.focus();
+}
+function el(tag, text, attrs = {}) { const node = document.createElement(tag); if (text !== null && text !== undefined) node.textContent = text; for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value); return node; }
+function button(text, action, primary = false) { const node = el("button", text, { type: "button" }); if (primary) node.className = "primary"; node.addEventListener("click", () => action(node)); return node; }
+function say(text) { if (uncertain) { showUncertain(); return; } const notice = $("notice"); if (notice.dataset.error) return; clearTimeout(timer); notice.setAttribute("role", "status"); notice.setAttribute("aria-live", "polite"); notice.textContent = text; timer = setTimeout(() => { notice.textContent = ""; }, 7000); }
+function fail(error) {
+  if (uncertain) { showUncertain(); return; }
+  clearTimeout(timer); const notice = $("notice"); notice.dataset.error = "true";
+  notice.removeAttribute("role"); notice.removeAttribute("aria-live");
+  notice.replaceChildren(el("p", error.message, { role: "alert" }), button("Dismiss error", node => {
+    const focused = document.activeElement === node; delete notice.dataset.error; notice.replaceChildren(); if (focused && !dialog.open) main.focus({ preventScroll: true });
+  }));
+}
+function field(container, title, type = "text", value = "", attrs = {}) {
+  const id = `field-${++sequence}`, input = el(type === "textarea" || type === "select" ? type : "input", null, { id, ...attrs });
+  if (input.tagName === "INPUT") input.type = type;
+  input.value = value; container.append(el("label", title, { for: id }), input); return input;
+}
+function openDialog(title, build) {
+  if (dialogBusy) { say("Finish the current save before opening another dialog."); return false; }
+  if (dialog.open && dialogDirty && !confirm("Discard the unsaved text in this dialog?")) return false;
+  dialogCleanup?.(); dialogCleanup = null;
+  dialogEpoch++; dialogDirty = false; dialogOrigin = document.activeElement; $("dialog-title").textContent = title; body.replaceChildren(); $("dialog-error").textContent = "";
+  build(body); if (!dialog.open) dialog.showModal();
+  (body.querySelector("input:not([type=file]), textarea, select, button") ?? $("close-dialog")).focus(); return true;
+}
+function closeDialog() {
+  if (!dialog.open) return;
+  if (dialogBusy) { say("Checking the save outcome…"); return; }
+  if (dialogDirty && !confirm("Discard the unsaved text in this dialog?")) return;
+  const origin = dialogOrigin; dialogDirty = false; dialog.close();
+  if (!dialog.open) (canReturnFocus(origin) ? origin : main).focus({ preventScroll: true });
+}
+$("close-dialog").onclick = closeDialog;
+dialog.addEventListener("cancel", event => { event.preventDefault(); closeDialog(); });
+dialog.addEventListener("close", () => {
+  if (dialog.open) return;
+  dialogCleanup?.(); dialogCleanup = null; dialogEpoch++; dialogBusy = false;
+  // A delayed close event must not replace a newer task/editor focus target.
+  const focused = document.activeElement;
+  if (focused === document.body || dialog.contains(focused)) (canReturnFocus(dialogOrigin) ? dialogOrigin : main).focus({ preventScroll: true });
+});
+body.addEventListener("input", () => { dialogDirty = true; });
+async function action(node, work, done) {
+  if (node.disabled) return; const focused = document.activeElement, interaction = interactionGeneration; node.disabled = true; const epoch = dialogEpoch, modal = dialog.open && dialog.contains(node);
+  const frozen = modal ? [...body.querySelectorAll("input, textarea, select, button")].map(input => [input, input.disabled]) : [];
+  if (modal) { dialogBusy = true; for (const [input] of frozen) input.disabled = true; }
+  try { const result = await work(); if (modal) dialogBusy = false; if (done && (!modal || dialog.open && epoch === dialogEpoch)) await done(result); }
+  catch (error) { if (dialog.open && epoch === dialogEpoch) $("dialog-error").textContent = error.message; else fail(error); }
+  finally { if (modal) { if (epoch === dialogEpoch || !dialog.open) dialogBusy = false; for (const [input, disabled] of frozen) if (input.isConnected) input.disabled = disabled; } if (node.isConnected) node.disabled = false; if (focused?.isConnected && focused !== document.body && interactionGeneration === interaction && [document.body, dialog].includes(document.activeElement) && (!dialog.open || dialog.contains(focused))) focused.focus({ preventScroll: true }); }
+}
+function heading(eyebrow, title, description) { main.replaceChildren(el("p", eyebrow, { class: "eyebrow" }), el("h1", title)); if (description) main.append(el("p", description, { class: "muted" })); }
+function link(kind, id, title) { return el("a", title, { href: `#item/${kind}/${id}` }); }
+function evidenceLink(citation, title = "Read source passage") {
+  const a = el("a", title, { href: `#evidence/${citation.sourceHash}/${citation.start}/${citation.end}` }); return a;
+}
+function renderModelFeedback() {
+  const task = $("task"), focused = document.activeElement;
+  const ownedFocus = focused !== document.body && (task.contains(focused) || focused === modelSourceView?.button);
+  if (!modelTaskView || modelTaskView.libraryId !== catalog?.id && !modelBusy) {
+    task.querySelectorAll("[data-task-result]").forEach(node => node.remove()); modelTaskView = null;
+  }
+  const current = modelTaskView?.libraryId === catalog?.id ? modelTaskView : null;
+  const previous = !current && modelBusy && modelTaskView;
+  task.hidden = !current && !previous; task.dataset.state = current?.state ?? (previous ? "running" : "idle");
+  const message = previous ? "An assistant task from the previous library is still running. Cancel it before starting another task." : current?.message ?? "", error = current?.error ?? "";
+  if ($("task-status").textContent !== message) $("task-status").textContent = message;
+  $("task-error").hidden = !error; if ($("task-error").textContent !== error) $("task-error").textContent = error;
+  $("cancel-task").hidden = !previous && current?.state !== "running";
+  $("cancel-task").disabled = !!uncertain || !!modelTaskView?.cancelRequested;
+  $("dismiss-task").hidden = !["failed", "setup", "stopped"].includes(current?.state);
+  $("setup-task").hidden = current?.state !== "setup";
+  if (modelSourceView?.button.isConnected) {
+    const view = modelSourceView, matches = current?.sourceHash === view.sourceHash;
+    view.button.disabled = modelBusy || workerFailed || !!uncertain || current?.state === "ready";
+    view.status.textContent = uncertain ? "Check whether the previous change saved before preparing pages." : matches ? [current.message, current.error].filter(Boolean).join(" ") : previous ? message : modelBusy ? "Another assistant task is running. Its progress and Cancel control are below." : "";
+    view.status.hidden = !view.status.textContent;
+  }
+  // Only replace focus lost by this render; do not interrupt typing or a modal.
+  if (ownedFocus && !canReturnFocus(focused) && !dialog.open && [focused, document.body].includes(document.activeElement)) {
+    const target = [task.querySelector("[data-task-result]"), $("cancel-task"), $("setup-task"), $("dismiss-task"), modelSourceView?.button].find(canReturnFocus);
+    (target ?? main).focus();
+  }
+}
+function clearModelFeedback() {
+  modelTaskView = null; renderModelFeedback();
+}
+async function refresh() {
+  const request = ++libraryGeneration;
+  const result = await rpc({ op: "library", query: $("search").value, page });
+  if (request !== libraryGeneration) return;
+  catalog = result; page = result.page; renderModelFeedback();
+  $("review").hidden = !result.pending; $("review-count").textContent = result.pending;
+  const focused = document.activeElement, focusHref = focused?.getAttribute("href"), focusText = focused?.textContent, ownedFocus = $("navigator").contains(focused);
+  const list = $("library-list"); list.replaceChildren();
+  for (const item of result.items) { const a = link(item.kind, item.id, item.title); a.append(el("small", item.summary)); if (selected?.id === item.id) a.setAttribute("aria-current", "true"); const row = el("li"); row.append(a); list.append(row); }
+  if (!result.items.length) list.append(el("li", $("search").value ? "No matching titles" : "Add your first source to begin.", { class: "muted" }));
+  const pager = $("pagination"); pager.replaceChildren();
+  if (result.total > 20) { const previous = button("Previous", () => { page--; refresh().catch(fail); }); previous.disabled = page === 0; const next = button("Next", () => { page++; refresh().catch(fail); }); next.disabled = (page + 1) * 20 >= result.total; pager.append(previous, el("small", `${page + 1} / ${Math.ceil(result.total / 20)}`), next); }
+  if (ownedFocus && !focused.isConnected && document.activeElement === document.body) {
+    const target = [...$("navigator").querySelectorAll("a, button")].find(node => focusHref ? node.getAttribute("href") === focusHref : node.textContent === focusText && !node.disabled);
+    (target ?? list.querySelector("a") ?? $("search")).focus();
+  }
+}
+function navigateSafe() { return !reviewDirty || confirm("Leave this proposal with unsaved edits? Save the draft first to keep them."); }
+let lastHash = location.hash || "#library";
+const readingViews = new Map();
+function rememberView() {
+  const focused = document.activeElement;
+  readingViews.set(lastHash, { x: scrollX, y: scrollY, href: main.contains(focused) ? focused.getAttribute("href") : null, timings: [...main.querySelectorAll("details[data-transcript]")].map(node => ({ id: node.dataset.transcript, open: node.open, offset: Number(node.dataset.offset ?? 0) })) });
+}
+document.addEventListener("click", event => { if (event.target.closest("a[href^='#']")) rememberView(); }, { capture: true });
+window.addEventListener("hashchange", () => { if (!navigateSafe()) { history.replaceState(null, "", lastHash); return; } reviewDirty = false; lastHash = location.hash; route().catch(fail); });
+window.addEventListener("beforeunload", event => { if (reviewDirty || dialogDirty) { event.preventDefault(); event.returnValue = ""; } });
+$("search").addEventListener("input", () => { page = 0; refresh().catch(fail); });
+async function route() {
+  viewCleanup?.(); viewCleanup = null;
+  const token = ++generation, parts = location.hash.slice(1).split("/"), focusAtStart = document.activeElement, interactionAtStart = interactionGeneration; selected = null;
+  $("nav-library").toggleAttribute("aria-current", parts[0] !== "connections"); $("nav-connections").toggleAttribute("aria-current", parts[0] === "connections");
+  for (const id of ["nav-library", "nav-connections"]) if ($(id).hasAttribute("aria-current")) $(id).setAttribute("aria-current", "page");
+  main.setAttribute("aria-busy", "true");
+  try {
+    if (parts[0] === "item" || parts[0] === "evidence") {
+      const kind = parts[0] === "evidence" ? "source" : parts[1], id = parts[0] === "evidence" ? parts[1] : parts[2];
+      const item = await rpc({ op: "item", kind, itemId: id }); if (token !== generation) return;
+      selected = { kind, id }; await showItem(item, parts[0] === "evidence" ? { start: Number(parts[2]), end: Number(parts[3]) } : null, token);
+    } else if (parts[0] === "answer") {
+      const stored = answerViews.get(parts[1]);
+      if (stored && stored.libraryId === catalog?.id) showAnswer(stored.answer);
+      else heading("Temporary answer", "This answer is no longer open.", "Open a saved finding from Library, or ask the question again.");
+    } else if (parts[0] === "connections") { const data = await rpc({ op: "connections" }); if (token !== generation) return; showConnections(data); }
+    else if (parts[0] === "review" && parts[1]) { const review = await rpc({ op: "review", reviewId: parts[1] }); if (token !== generation) return; showReview(review); }
+    else if (parts[0] === "reviews") { const reviews = await rpc({ op: "reviews" }); if (token !== generation) return; heading("Proposed changes", "Review", "A saved draft stays private until you publish the selected changes."); for (const review of reviews) { const a = el("a", review.titles.join(" · "), { href: `#review/${review.id}`, class: "card" }); main.append(a, el("p", `${review.titles.length} proposed change${review.titles.length === 1 ? "" : "s"}`, { class: "muted" })); } if (!reviews.length) main.append(el("p", "You're all caught up.")); }
+    else { heading("Your personal research library", "Make room for what matters.", "Collect sources that interest you. Read, follow a useful connection, and build knowledge you can return to."); main.append(button("Add a source", addSource, true)); main.append(el("h2", "Start with something you're curious about"), el("p", "Save text or Markdown from an article, book, meeting or personal interest. Sourcegrove keeps the original alongside the text you read."), el("p", "As your library grows, a few related passages will appear while you read. Keep the leads that interest you; reviewed Wiki pages remain separate.")); }
+    if (token === generation) {
+      await refresh(); if (token === generation && !dialog.open && interactionGeneration === interactionAtStart && [focusAtStart, document.body, main].includes(document.activeElement)) {
+        const saved = readingViews.get(location.hash || "#library");
+        const focus = saved?.href ? [...main.querySelectorAll("a")].find(node => node.getAttribute("href") === saved.href) : null;
+        (focus ?? main).focus({ preventScroll: true });
+        if (saved) scrollTo(saved.x, saved.y);
+      }
+    }
+  } finally { if (token === generation) main.setAttribute("aria-busy", "false"); }
+}
+async function showItem(item, passage, token) {
+  heading(item.kind === "source" ? "Source" : item.kind === "answer" ? "Saved finding" : "Wiki page", item.title ?? item.question);
+  const toolbar = el("div", null, { class: "toolbar" }); main.append(toolbar);
+  if (item.kind === "source") {
+    const prepare = button("Prepare Wiki pages", () => runModel({ op: "compile", sourceHash: item.id }, result => { location.hash = `#review/${result.id}`; }));
+    const status = el("p", "", { id: `model-source-status-${++sequence}`, class: "muted" });
+    prepare.setAttribute("aria-describedby", status.id); prepare.dataset.prepareWiki = "true";
+    modelSourceView = { button: prepare, status, sourceHash: item.id };
+    toolbar.append(prepare, button("Use a passage", () => excerpt(item))); main.append(status); renderModelFeedback();
+    main.append(el("p", "Read and select a passage to create a cited page, or let your assistant propose Wiki pages for review.", { class: "muted" }));
+  } else if (item.kind === "page") toolbar.append(button("Ask about this", () => askDialog(`What does ${item.title} tell us?`)), button("Edit page", () => editPage(item)));
+  const content = el("pre", null, { id: "reading-text" }); const text = item.body ?? item.text;
+  if (passage && Number.isSafeInteger(passage.start) && Number.isSafeInteger(passage.end) && passage.start >= 0 && passage.end > passage.start && passage.end <= text.length) { content.append(document.createTextNode(text.slice(0, passage.start)), el("mark", text.slice(passage.start, passage.end), { id: "passage" }), document.createTextNode(text.slice(passage.end))); } else content.textContent = text;
+  main.append(content);
+  const timingLoads = [];
+  if (item.kind === "source") for (const [index, transcript] of (item.transcripts ?? []).entries()) timingLoads.push(showTranscriptTiming(item, transcript, passage, token, index));
+  if (passage && !readingViews.has(location.hash)) requestAnimationFrame(() => { if (token === generation) $("passage")?.scrollIntoView({ block: "center" }); });
+  if (item.citations?.length) { main.append(el("h2", "Evidence")); for (const citation of item.citations) { const proof = el("div", null, { class: "card" }); proof.append(el("blockquote", citation.quote), citation.sourceHash ? evidenceLink(citation) : link("page", citation.pageId, citation.pageTitle)); main.append(proof); } }
+  if (item.kind === "answer") { toolbar.append(button("Create Wiki brief", () => openDialog("Create a Wiki brief", container => { const title = field(container, "Brief title", "text", item.question.slice(0, 120), { maxlength: "120" }); container.append(button("Create proposal", node => action(node, () => rpc(operation("brief-from-finding", { answerId: item.id, title: title.value })), result => { dialogDirty = false; dialog.close(); location.hash = `#review/${result.id}`; refresh().catch(fail); }), true)); }))); main.append(el("p", item.limits ?? "Generated findings should be checked against the cited evidence.", { class: "muted" })); return; }
+  const related = el("section", null, { "aria-label": "Possible connections" }); main.append(related);
+  rpc({ op: "suggestions", kind: item.kind, itemId: item.id }).then(leads => { if (token !== generation || !related.isConnected) return; if (leads.length) related.append(el("h2", "A few threads to follow"), el("p", "Related words suggest these passages may be worth comparing.", { class: "muted" })); for (const lead of leads) related.append(leadCard(lead, false)); }).catch(error => { if (token === generation) related.append(el("p", error.message)); });
+  await Promise.all(timingLoads);
+}
+function showTranscriptTiming(item, transcript, passage, token, index) {
+  const details = el("details", null, { "data-transcript": transcript.id, "data-offset": "0" }), summary = el("summary", `Transcript timing · ${transcript.fileName}`);
+  details.append(summary, el("p", [transcript.language || "Language unknown", `${transcript.captionOrigin} caption origin`].join(" · "), { class: "muted" }));
+  const status = el("p", "", { role: "status" }), list = el("ol", null, { id: `cues-${++sequence}` }), pager = el("div", null, { class: "toolbar" });
+  details.append(status, list, pager); main.append(details);
+  const saved = readingViews.get(location.hash || "#library")?.timings?.find(value => value.id === transcript.id);
+  details.open = saved ? saved.open : !!passage && index === 0;
+  details.dataset.offset = String(saved?.offset ?? 0);
+  let requested = -1, requestNumber = 0, pending = Promise.resolve();
+  const previous = button("Previous cues", node => { if (node.getAttribute("aria-disabled") !== "true") load(Math.max(0, Number(details.dataset.offset) - 40)); }), next = button("Next cues", node => { if (node.getAttribute("aria-disabled") !== "true") load(Number(details.dataset.offset) + 40); });
+  for (const control of [previous, next]) control.setAttribute("aria-controls", list.id);
+  pager.append(previous, next); pager.hidden = true;
+  if (transcript.sourceUrl) details.append(el("a", `Open source video: ${transcript.sourceUrl} (new tab)`, { href: transcript.sourceUrl, target: "_blank", rel: "noopener noreferrer", class: "transcript-video" }));
+  if (passage && index === 0) main.insertBefore(button("View timing for this passage", () => { details.open = true; summary.focus({ preventScroll: true }); details.scrollIntoView({ block: "start" }); }), $("reading-text"));
+  function load(offset) {
+    if (offset === requested) return pending;
+    requested = offset; const request = ++requestNumber, focusAtRequest = document.activeElement, interactionAtRequest = interactionGeneration;
+    for (const control of [previous, next]) control.setAttribute("aria-disabled", "true");
+    status.textContent = "Reading preserved caption timing…"; details.setAttribute("aria-busy", "true");
+    const command = { op: "transcript", sourceHash: item.id, transcriptId: transcript.id, vaultId: item.vaultId, offset };
+    if (passage) Object.assign(command, { start: passage.start, end: passage.end });
+    pending = rpc(command).then(data => {
+      if (token !== generation || request !== requestNumber || !details.isConnected) return;
+      details.dataset.offset = String(offset); list.replaceChildren();
+      summary.textContent = `Transcript timing · ${data.cueCount} cues · ${transcript.fileName}`;
+      status.textContent = data.total ? `${passage ? `This passage intersects ${data.total} caption cues. ` : ""}Showing ${offset + 1}–${offset + data.cues.length} of ${data.total}.` : "This passage has no caption text with a timing reference.";
+      for (const cue of data.cues) {
+        const row = el("li", null, { value: String(cue.index + 1) }), label = `${cue.startLabel} – ${cue.endLabel}`;
+        row.append(cue.end > cue.start ? evidenceLink({ sourceHash: item.id, start: cue.start, end: cue.end }, label) : el("span", label));
+        if (cue.speakers.length) row.append(el("p", cue.speakers.join(", "), { class: "muted" }));
+        row.append(el("p", cue.text || "No caption text", { class: "cue-text" }));
+        if (cue.seekLabel !== cue.startLabel) row.append(el("p", `Passage reference: ${cue.seekLabel}`, { class: "muted" }));
+        if (cue.seekUrl) row.append(el("a", `Open video near ${cue.seekLabel} (new tab)`, { href: cue.seekUrl, target: "_blank", rel: "noopener noreferrer" }));
+        list.append(row);
+      }
+      previous.setAttribute("aria-disabled", String(offset === 0)); next.setAttribute("aria-disabled", String(!data.hasMore)); pager.hidden = data.total <= 40;
+      if (focusAtRequest && !focusAtRequest.isConnected && document.activeElement === document.body && interactionGeneration === interactionAtRequest) (list.querySelector("a") ?? summary).focus({ preventScroll: true });
+    }).catch(error => {
+      if (token !== generation || request !== requestNumber || !details.isConnected) return;
+      requested = -1; status.textContent = error.message; const row = el("li"); row.append(button("Try reading timing again", () => load(offset))); list.replaceChildren(row);
+    }).finally(() => { if (request === requestNumber) details.setAttribute("aria-busy", "false"); });
+    return pending;
+  }
+  details.addEventListener("toggle", () => { if (details.open) load(Number(details.dataset.offset)); });
+  return details.open ? load(saved?.offset ?? 0) : Promise.resolve();
+}
+function excerpt(item) {
+  const selection = getSelection(), reading = $("reading-text"); let start = 0, end = Math.min(1000, item.body.length);
+  if (selection && !selection.isCollapsed && (!reading.contains(selection.anchorNode) || !reading.contains(selection.focusNode))) { say("Select the passage within the source text. Timing controls are separate from the cited text."); return; }
+  if (selection?.rangeCount && reading.contains(selection.anchorNode) && reading.contains(selection.focusNode)) { const range = selection.getRangeAt(0), prefix = range.cloneRange(); prefix.selectNodeContents(reading); prefix.setEnd(range.startContainer, range.startOffset); start = prefix.toString().length; end = start + range.toString().length; }
+  openDialog("Create a cited page", container => {
+    container.append(el("p", "Select up to 4000 characters in the source, then check the passage below. This creates a proposal for review."), el("blockquote", item.body.slice(start, end)));
+    const title = field(container, "Page title", "text", item.title.slice(0, 120), { maxlength: "120" });
+    container.append(button("Create proposal", node => action(node, () => rpc(operation("excerpt", { sourceHash: item.id, start, end, title: title.value })), async result => { dialogDirty = false; dialog.close(); location.hash = `#review/${result.id}`; await refresh(); }), true));
+  });
+}
+function editPage(item) {
+  openDialog("Edit Wiki page", container => {
+    container.append(el("p", "Your edit becomes a proposal. Keep claims and their cited evidence together.")); const text = field(container, "Page text", "textarea", item.body, { maxlength: "20000" });
+    container.append(button("Create proposal", node => action(node, () => rpc(operation("edit-page", { itemId: item.id, revision: item.revision, body: text.value })), result => { dialogDirty = false; dialog.close(); location.hash = `#review/${result.id}`; refresh().catch(fail); }), true));
+  });
+}
+function leadCard(lead, kept, changed = () => {}) {
+  const card = el("article", null, { class: "lead" }), label = el("p", "", { class: "lead-label" });
+  const describe = () => { label.textContent = kept ? `Kept lead · Tentative${lead.stale ? " · Page changed" : ""}` : "Possible connection"; }; describe(); card.append(label);
+  const columns = el("div", null, { class: "split" });
+  for (const end of [lead.a, lead.b]) { const column = el("div"); column.append(link(end.kind, end.id, end.title), el("blockquote", end.quote), evidenceLink(end, "Read original passage")); columns.append(column); }
+  card.append(columns);
+  if (lead.reason || lead.note) card.append(el("p", lead.reason ?? lead.note, { class: "muted" }));
+  card.append(button(kept ? "Remove lead" : "Keep lead", node => {
+    const focused = document.activeElement === node, interaction = interactionGeneration, wasKept = kept, libraryId = catalog.id;
+    action(node, () => rpc(operation(wasKept ? "remove-lead" : "keep-lead", { vaultId: libraryId, ...(wasKept ? { leadId: lead.id } : { a: lead.a, b: lead.b }) })), result => {
+      if (!card.isConnected) return;
+      const restoreFocus = focused && interactionGeneration === interaction && [node, document.body].includes(document.activeElement);
+      if (wasKept) {
+        const target = card.nextElementSibling?.querySelector("button, a") ?? card.previousElementSibling?.querySelector("button, a") ?? main;
+        card.remove(); changed("remove", lead, card); if (restoreFocus) target.focus(); say("Lead removed");
+      } else {
+        lead = result; kept = true; describe(); node.textContent = "Remove lead"; node.classList.remove("primary");
+        changed("keep", lead, card); node.disabled = false; if (restoreFocus) node.focus({ preventScroll: true }); say("Lead kept · Tentative");
+      }
+    });
+  }, !kept));
+  return card;
+}
+const graphViews = new Map();
+function showConnections(data) {
+  heading("Follow your curiosity", "Connections", "Compare promising passages across your Wiki. Possible connections and kept leads stay tentative until you publish a relationship.");
+  const kept = el("section", null, { "aria-label": "Kept leads" }), possible = el("section", null, { "aria-label": "Possible Wiki connections" });
+  const empty = el("p", "Keep a useful lead to return to it here.", { class: "muted" });
+  kept.append(el("h2", "Kept leads"), empty); main.append(kept, possible);
+  possible.append(el("h2", "Possible Wiki connections"), el("p", "These cited passages share specific words. Compare their meaning before keeping a lead.", { class: "muted" }));
+  let updateMap = () => {};
+  const pairKey = lead => [lead.a.id, lead.b.id].sort().join("|");
+  const updateGroups = () => { empty.hidden = kept.querySelector("article") !== null; possible.hidden = possible.querySelector("article") === null; };
+  const changed = (operation, lead, card) => {
+    if (operation === "keep") { data.leads.push(lead); data.suggestions = (data.suggestions ?? []).filter(item => pairKey(item) !== pairKey(lead)); kept.append(card); }
+    else data.leads = data.leads.filter(item => item.id !== lead.id);
+    updateGroups(); updateMap();
+  };
+  for (const lead of data.leads) kept.append(leadCard(lead, true, changed));
+  for (const lead of data.suggestions ?? []) possible.append(leadCard(lead, false, changed));
+  updateGroups(); main.append(el("h2", "Your Wiki map"));
+  if (!data.nodes.length) { main.append(el("p", "Review your first cited page to begin the map.")); return; }
+  const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "graph"); svg.setAttribute("role", "img"); svg.setAttribute("aria-label", "Wiki relationship map. Every page and connection is also listed below.");
+  const key = catalog?.id ?? "library", savedView = graphViews.has(key); let view = graphViews.get(key) ?? [-360, -260, 720, 520];
+  const update = () => { svg.setAttribute("viewBox", view.join(" ")); graphViews.set(key, [...view]); }; update();
+  const nodes = new Map(data.nodes.map(node => [node.id, node]));
+  for (const item of data.nodes) {
+    const a = document.createElementNS(ns, "a"); a.setAttribute("href", `#item/page/${item.id}`); a.setAttribute("aria-label", item.title);
+    const circle = document.createElementNS(ns, "circle"); circle.setAttribute("cx", item.x); circle.setAttribute("cy", item.y); circle.setAttribute("r", 7);
+    const title = document.createElementNS(ns, "title"); title.textContent = item.title; a.append(title, circle);
+    const label = document.createElementNS(ns, "text"); label.setAttribute("x", item.x + 12); label.setAttribute("y", item.y + 4); label.textContent = item.title.length > 28 ? item.title.slice(0, 27) + "…" : item.title;
+    if (data.nodes.length > 60) label.classList.add("dense-label"); a.append(label); svg.append(a);
+  }
+  const controls = el("div", null, { class: "toolbar", "aria-label": "Map controls" });
+  for (const [name, dx, dy] of [["Left", -1, 0], ["Right", 1, 0], ["Up", 0, -1], ["Down", 0, 1]]) controls.append(button(name, () => { view[0] += dx * view[2] / 4; view[1] += dy * view[3] / 4; update(); }));
+  for (const [label, factor] of [["Zoom in", .8], ["Zoom out", 1.25]]) controls.append(button(label, () => { const width = view[2] * factor; if (width < 50 || width > 20000) return; view = [view[0] + view[2] * (1 - factor) / 2, view[1] + view[3] * (1 - factor) / 2, width, view[3] * factor]; update(); }));
+  const fit = () => { const xs = data.nodes.map(n => n.x), ys = data.nodes.map(n => n.y); const x = Math.min(...xs) - 40, y = Math.min(...ys) - 40, width = Math.max(240, Math.max(...xs) - x + 220), height = Math.max(120, Math.max(...ys) - y + 40); view = [x, y, width, height]; update(); };
+  controls.append(button("Fit map", fit)); if (!savedView) fit();
+  main.append(controls, svg, el("p", "Dotted lines show possible connections. Dashed lines show tentative leads or relationships needing a check. Every connection is listed below.", { class: "muted" }));
+  const details = el("details"); details.open = true;
+  const summary = el("summary"), list = el("ul"); details.append(summary, list); main.append(details);
+  updateMap = () => {
+    const edges = (data.edges ?? []).filter(edge => nodes.has(edge.from) && nodes.has(edge.to));
+    const pairs = new Set(edges.map(edge => [edge.from, edge.to].sort().join("|")));
+    for (const [leads, type] of [[data.leads, "tentative_lead"], [data.suggestions ?? [], "possible_connection"]]) for (const lead of leads) {
+      if (lead.a.kind !== "page" || lead.b.kind !== "page" || !nodes.has(lead.a.id) || !nodes.has(lead.b.id)) continue;
+      const key = pairKey(lead); if (pairs.has(key)) continue; pairs.add(key);
+      edges.push({ from: lead.a.id, to: lead.b.id, type, explanation: lead.reason ?? lead.note, stale: lead.stale });
+    }
+    for (const line of svg.querySelectorAll("line")) line.remove();
+    for (const edge of edges) {
+      const a = nodes.get(edge.from), b = nodes.get(edge.to), line = document.createElementNS(ns, "line");
+      for (const [attr, value] of Object.entries({ x1: a.x, y1: a.y, x2: b.x, y2: b.y })) line.setAttribute(attr, value);
+      line.dataset.connection = edge.type;
+      if (edge.type === "possible_connection") line.setAttribute("stroke-dasharray", "2 5"); else if (edge.type === "tentative_lead" || edge.stale) line.setAttribute("stroke-dasharray", "8 4");
+      svg.insertBefore(line, svg.firstChild);
+    }
+    const focused = document.activeElement, href = list.contains(focused) ? focused.getAttribute("href") : null;
+    list.replaceChildren(); summary.textContent = `All ${data.nodes.length} pages and ${edges.length} connections`;
+    for (const item of data.nodes) {
+      const row = el("li"); row.append(link("page", item.id, item.title));
+      const outgoing = edges.filter(edge => edge.from === item.id);
+      if (!outgoing.length) row.append(document.createTextNode(" · No outgoing connections"));
+      for (const edge of outgoing) {
+        const line = el("p"); line.append(document.createTextNode(`${edge.type.replaceAll("_", " ")}${edge.stale ? " (needs checking)" : ""} → `), link("page", edge.to, nodes.get(edge.to).title));
+        if (edge.explanation) line.append(document.createTextNode(`: ${edge.explanation}`)); row.append(line);
+      }
+      list.append(row);
+    }
+    if (href && !focused.isConnected && document.activeElement === document.body) [...list.querySelectorAll("a")].find(node => node.getAttribute("href") === href)?.focus();
+  };
+  updateMap();
+}
+function showReview(review) {
+  heading("Proposed Wiki changes", "Review before publishing", "Edits and choices save automatically in this browser. Publishing requires your confirmation of the selected count.");
+  const drafts = [], inputs = [], viewToken = generation, libraryId = catalog.id;
+  const mutable = review.status === "pending";
+  const status = el("p", "Draft saved", { id: `draft-status-${++sequence}`, role: "status", "aria-live": "polite", "aria-atomic": "true" });
+  let saver, compare, lastEditor;
+  const includeAll = mutable && review.changes.length > 1 ? button("Include all", node => action(node, async () => {
+    if (viewToken !== generation || catalog.id !== libraryId) return;
+    let changed = false;
+    for (const { select } of inputs) if (select.value !== "include") { select.value = "include"; changed = true; }
+    if (changed) saver.changed();
+    await saver.flush();
+  })) : null;
+  if (includeAll) {
+    includeAll.setAttribute("aria-describedby", status.id);
+    const choices = el("div", null, { class: "toolbar" }); choices.append(includeAll); main.append(choices);
+  }
+  for (const [index, change] of review.changes.entries()) {
+    const titleId = `review-change-${++sequence}`;
+    const card = el("section", null, { class: "card", role: "group", "aria-labelledby": titleId });
+    card.append(el("h2", change.page.title, { id: titleId }), el("small", change.action === "new" ? "New page" : change.action === "delete" ? "Delete page" : "Update page"));
+    const select = field(card, "Include this change", "select", "", { "aria-describedby": status.id });
+    for (const [value, label] of [["pending", "Choose…"], ["include", "Include"], ["exclude", "Leave out"]]) select.append(el("option", label, { value }));
+    select.value = review.draft[index].decision; select.disabled = !mutable;
+    const text = field(card, "Page text", "textarea", review.draft[index].body, { maxlength: "20000", class: "review-body", "aria-describedby": status.id });
+    text.readOnly = !mutable || change.action === "delete";
+    for (const citation of change.page.citations ?? []) card.append(el("blockquote", citation.quote), evidenceLink(citation));
+    drafts.push({ ...review.draft[index] }); inputs.push({ select, text });
+    if (mutable) for (const input of [select, text]) { input.addEventListener("input", () => saver.changed()); input.addEventListener("focus", () => { lastEditor = input; }); }
+    main.append(card);
+  }
+  if (!mutable) { status.textContent = review.status === "applied" ? "These changes have already been published. This is the saved review." : "This proposal was rejected. Its saved text remains available here."; main.append(status); return; }
+  const readDraft = () => drafts.map((item, index) => ({ ...item, decision: inputs[index].select.value, body: inputs[index].text.value }));
+  function closeComparisonToEditor() {
+    const target = lastEditor?.isConnected ? lastEditor : inputs[0].text;
+    dialogOrigin = target; dialogDirty = false; dialog.close();
+    if (viewToken === generation && catalog.id === libraryId && canReturnFocus(target)) target.focus({ preventScroll: true });
+  }
+  saver = createDraftSaver({
+    read: readDraft,
+    write: async draft => {
+      const updated = await rpc(operation("draft", { vaultId: libraryId, reviewId: review.id, version: review.version, draft }));
+      review.version = updated.version; review.draft = updated.draft; return updated;
+    },
+    onState: state => {
+      if (viewToken !== generation) return;
+      reviewDirty = state.dirty; if (compare) compare.hidden = !state.error;
+      const text = state.error ? `Draft not saved: ${state.error.message} Your edits are kept. Retry saving or compare the saved draft.` : state.saving ? "Saving draft…" : state.dirty ? "Unsaved changes" : "Draft saved";
+      if (status.textContent !== text) status.textContent = text;
+    },
+  });
+  viewCleanup = () => { saver.dispose(); if (includeAll) includeAll.disabled = true; for (const item of inputs) { item.select.disabled = true; item.text.readOnly = true; } };
+  compare = button("Compare saved draft", node => action(node, async () => {
+    const current = await rpc({ op: "reload" });
+    if (current.id !== libraryId) throw Error("The open library changed. Your local text is kept; open the intended library before continuing.");
+    return rpc({ op: "review", vaultId: libraryId, reviewId: review.id });
+  }, latest => {
+    if (viewToken !== generation || catalog.id !== libraryId || !saver.state().error) return;
+    const opened = openDialog("Compare draft versions", container => {
+      container.append(el("p", "Your text is kept in the review. Compare it with the saved version before choosing what to retain."));
+      const local = readDraft();
+      for (const [index, item] of local.entries()) {
+        container.append(el("h3", review.changes[index].page.title), el("p", `Your choice: ${item.decision}. Saved choice: ${latest.draft[index]?.decision ?? "unavailable"}.`));
+        field(container, "Your unsaved text", "textarea", item.body, { readonly: "", class: "review-body" });
+        field(container, "Saved text", "textarea", latest.draft[index]?.body ?? "", { readonly: "", class: "review-body" });
+      }
+      const sameProposal = latest.status === "pending" && JSON.stringify(latest.changes) === JSON.stringify(review.changes);
+      if (sameProposal) {
+        container.append(button("Use saved draft", () => {
+          review.version = latest.version; review.draft = latest.draft;
+          drafts.splice(0, drafts.length, ...latest.draft.map(item => ({ ...item })));
+          for (const [index, item] of latest.draft.entries()) { inputs[index].select.value = item.decision; inputs[index].text.value = item.body; }
+          saver.acceptSaved(); closeComparisonToEditor();
+        }));
+        container.append(button("Replace saved draft with my edits", control => action(control, async () => {
+          review.version = latest.version; await saver.flush();
+        }, closeComparisonToEditor)));
+      } else {
+        container.append(el("p", "The proposal was published, rejected or changed. Copy any text you need before opening its saved version."));
+        container.append(button("Discard my edits and open saved version", control => action(control, () => rpc({ op: "reload" }), async () => {
+          saver.dispose(); reviewDirty = false; dialogDirty = false; dialog.close(); await route();
+        })));
+      }
+    });
+    if (opened) dialogOrigin = compare;
+  }));
+  compare.hidden = true;
+  const toolbar = el("div", null, { class: "toolbar" });
+  toolbar.append(button("Save draft", node => action(node, () => saver.flush())), button("Publish selected", node => action(node, async () => {
+    await saver.flush();
+    if (viewToken !== generation || saver.state().dirty) return;
+    const count = review.draft.filter(item => item.decision === "include").length;
+    if (!count || review.draft.some(item => item.decision === "pending")) throw Error("Choose Include or Leave out for every change before publishing");
+    confirmation("Publish Wiki changes", `Publish ${count} selected change${count === 1 ? "" : "s"}?`, `APPLY ${count} CHANGES`, async confirmation => {
+      await rpc(operation("approve", { vaultId: libraryId, reviewId: review.id, version: review.version, confirmation }));
+      saver.dispose(); reviewDirty = false; await refresh(); location.hash = "#reviews"; say("Wiki changes published");
+    });
+  }), true), button("Reject proposal", node => action(node, async () => {
+    await saver.flush(); if (viewToken !== generation || saver.state().dirty) return;
+    confirmation("Reject proposal", "Keep the original evidence and saved draft in history; reject this proposal.", "REJECT 1 REVIEW", async confirmation => {
+      await rpc(operation("reject", { vaultId: libraryId, reviewId: review.id, version: review.version, confirmation }));
+      saver.dispose(); reviewDirty = false; await refresh(); location.hash = "#reviews";
+    });
+  })));
+  toolbar.append(compare); main.append(toolbar, status);
+}
+function confirmation(title, description, expected, perform) {
+  openDialog(title, container => { container.append(el("p", description)); const input = field(container, `Type ${expected}`, "text", "", { autocomplete: "off", spellcheck: "false" }); container.append(button("Confirm", node => action(node, async () => { if (input.value !== expected) throw Error(`Type ${expected} exactly`); await perform(input.value); }, () => { dialogDirty = false; dialog.close(); }), true)); });
+}
+function videoSource(container, canStart) {
+  const section = el("details"); section.append(el("summary", "From a YouTube video or playlist")); container.append(section);
+  const url = field(section, "YouTube URL", "url", "", { placeholder: "https://www.youtube.com/watch?v=…", maxlength: "2048" });
+  const language = field(section, "Caption language", "text", "en", { maxlength: "63" });
+  const setup = el("details"); setup.append(el("summary", "Local video import (optional)"), el("p", "On a computer that permits local tools, install yt-dlp and its required local JavaScript runtime yourself. In the Sourcegrove project folder, run:"), el("pre", "odin run build.odin -file -- local"), el("p", "Stop the static preview first if it already uses port 8080. Open http://127.0.0.1:8080/ and keep the helper running; Ctrl+C stops it. Keep the same address and port as your existing library. Changing the address opens a different browser library; use backup/restore if needed.")); section.append(setup);
+  const network = el("p", "Find transcripts uses the optional local helper to contact YouTube directly. No relay or model is used. You can always choose a caption file instead.", { class: "muted" }); section.append(network);
+  const status = el("p", "", { id: `video-status-${++sequence}`, role: "status", "aria-live": "polite" }), preview = el("div"), controls = el("div", null, { class: "toolbar" });
+  url.setAttribute("aria-describedby", status.id);
+  const epoch = dialogEpoch, vaultId = catalog.id; let profile = { language: "en" }, importer, controller, videos = [], inspectedUrl = "", busy = false, languageEdited = false;
+  const live = () => dialog.open && dialogEpoch === epoch && catalog.id === vaultId;
+  const dispose = () => { controller?.abort(); importer?.close(); importer = null; };
+  dialogCleanup = dispose;
+  rpc({ op: "video-settings" }).then(value => { if (live() && !languageEdited && !busy) language.value = value.language; }).catch(error => { if (live()) $("dialog-error").textContent = error.message; });
+  const freeze = value => {
+    busy = value; dialogBusy = value;
+    for (const input of body.querySelectorAll("input, textarea, select, button")) if (input !== cancel) {
+      if (value) { input.dataset.videoDisabled = input.disabled ? "yes" : "no"; input.disabled = true; }
+      else if (input.dataset.videoDisabled) { input.disabled = input.dataset.videoDisabled === "yes"; delete input.dataset.videoDisabled; }
+    }
+    progress.hidden = false; cancel.hidden = !value; if (value) { cancel.disabled = false; cancel.focus(); } if (!value) { render(); find.disabled = false; }
+  };
+  const cancel = button("Stop video import", () => { dispose(); cancel.disabled = true; status.textContent = "Stopping after the current save is checked…"; }); cancel.hidden = true;
+  function invalidate() { if (busy) return; dispose(); videos = []; inspectedUrl = ""; preview.replaceChildren(); status.textContent = ""; progress.hidden = true; find.textContent = "Find transcripts"; render(); }
+  url.addEventListener("input", invalidate);
+  language.addEventListener("input", () => { languageEdited = true; invalidate(); });
+  function render() {
+    importButton.hidden = !videos.length; retry.hidden = !videos.some(video => video.chosen && video.status === "Failed");
+    const selected = videos.filter(video => video.chosen && !video.saved).length;
+    importButton.textContent = `Import captions from ${selected} video${selected === 1 ? "" : "s"}`; importButton.disabled = busy || !selected;
+    retry.textContent = `Retry ${videos.filter(video => video.chosen && video.status === "Failed").length} failed`; retry.disabled = busy;
+  }
+  async function connect() {
+    if (importer) return importer;
+    status.textContent = "Connecting to the local helper…";
+    const { openLocalImporter } = await import("./video.js");
+    importer = await openLocalImporter(profile, { signal: controller.signal }); return importer;
+  }
+  const find = button("Find transcripts", async () => {
+    if (busy) return;
+    if (!canStart()) { $("dialog-error").textContent = "Wait for the selected file to finish loading"; return; }
+    languageEdited = true; dispose(); controller = new AbortController(); freeze(true); cancel.disabled = false;
+    try {
+      profile = await rpc({ op: "configure-video", profile: { language: language.value.trim() } });
+      const input = await rpc({ op: "youtube-input", inputUrl: url.value, language: profile.language });
+      const runtime = await connect(); status.textContent = input.kind === "playlist" ? "Finding videos…" : "Checking video captions…";
+      const result = await runtime.discover(input.url); if (!live() || controller.signal.aborted) return;
+      // Revalidate the child result in Odin, including complete playlist size/identity.
+      const checked = await rpc({ op: input.kind === "playlist" ? "youtube-playlist" : "youtube-video", inputUrl: input.url, language: profile.language, metadata: result.metadata });
+      const validated = input.kind === "playlist" ? checked : { title: checked.title, videos: [{ id: checked.id, url: checked.url, title: checked.title }] };
+      if (!live() || controller.signal.aborted) return;
+      preview.replaceChildren(); inspectedUrl = input.url; videos = validated.videos.map(video => ({ ...video, chosen: true, status: "Not started" }));
+      preview.append(el("h3", validated.title), el("p", `Videos to check · ${videos.length} · captions: ${profile.language}. Unavailable captions will be reported per video.`));
+      const list = el("ul"); preview.append(list);
+      for (const video of videos) {
+        const row = el("li"), label = el("label"), check = el("input", null, { type: "checkbox" }); check.checked = true;
+        const outcome = el("p", "Not started", { class: "muted" }); label.append(check, document.createTextNode(video.title)); row.append(label, outcome); list.append(row);
+        video.check = check; video.outcome = outcome; check.onchange = () => { video.chosen = check.checked; render(); };
+      }
+      status.textContent = "Check the list, then import the captions you want.";
+    } catch (error) { if (live()) { status.textContent = controller.signal.aborted ? "Stopped importing; local retrieval stop requested." : error.message; find.textContent = "Try again"; if (!controller.signal.aborted && !importer && error.code === "IMPORTER_STOPPED") setup.open = true; } dispose(); }
+    finally { if (live()) { freeze(false); (section.open ? find : section.querySelector("summary")).focus(); } }
+  }, true);
+  find.setAttribute("aria-describedby", status.id);
+  async function runBatch(failedOnly) {
+    if (busy || !inspectedUrl || uncertain) return;
+    if (!canStart()) { $("dialog-error").textContent = "Wait for the selected file to finish loading"; return; }
+    controller = new AbortController(); cancel.disabled = false; freeze(true);
+    const batch = videos.filter(video => video.chosen && !video.saved && (!failedOnly || video.status === "Failed"));
+    try {
+      const { importVideos, captionInput } = await import("./video.js");
+      const result = await importVideos(batch, {
+        signal: controller.signal,
+        cached: video => rpc({ op: "youtube-cache", inputUrl: video.url, language: profile.language }),
+        capture: async video => (await connect()).capture(video.url),
+        save: async (video, result) => {
+          if (!live()) throw Error("The open library changed; reopen this import");
+          // The same command remains pending through uncertain-outcome recovery.
+          await rpc(operation("youtube-capture", { ...captionInput(video.url, profile.language, result), vaultId }));
+        },
+        update: video => { if (live()) { video.outcome.textContent = video.error ? `${video.status}: ${video.error}` : video.status; status.textContent = `${batch.filter(item => item.saved).length} of ${batch.length} saved · ${video.status}`; } },
+      });
+      if (live()) { status.textContent = `${controller.signal.aborted ? "Stopped importing" : "Finished"}: ${result.saved} saved or already in library, ${result.failed} failed, ${result.remaining} not started.`; await refresh(); }
+    } catch (error) { if (live()) $("dialog-error").textContent = error.message; }
+    finally { dispose(); if (live()) { freeze(false); (section.open ? retry.hidden ? importButton.disabled ? find : importButton : retry : section.querySelector("summary")).focus(); } }
+  }
+  const importButton = button("Import captions", () => runBatch(false), true), retry = button("Retry failed", () => runBatch(true));
+  const progress = el("div", null, { role: "group", "aria-label": "Video import progress" }); progress.hidden = true; progress.append(status, cancel, button("Choose a caption file", () => { const file = container.querySelector("input[type=file]"); file?.focus(); file?.click(); }));
+  controls.append(find, importButton, retry); section.append(controls, preview); container.append(progress); render(); return section;
+}
+
+function addSource() {
+  openDialog("Add a source", container => {
+    const videoSection = videoSource(container, () => !readingFile);
+    container.append(el("p", "Paste something worth keeping, or choose a UTF-8 text, Markdown or caption file (up to 512 KiB). Caption timing and originals stay in your library."));
+    const title = field(container, "Title", "text", "", { maxlength: "500", required: "" }), text = field(container, "Source text", "textarea", "", { placeholder: "An article, a useful passage, your notes…", maxlength: "500000" }), file = field(container, "Or choose a file", "file", "", { accept: ".txt,.md,.markdown,.vtt,.srt,text/plain,text/markdown,text/vtt,application/x-subrip" });
+    const provenance = el("details"); provenance.hidden = true; provenance.append(el("summary", "Transcript details (optional)"));
+    const sourceUrl = field(provenance, "Video URL (optional)", "url", "", { maxlength: "2048" }), language = field(provenance, "Language (optional)", "text", "", { maxlength: "63", placeholder: "For example, en or fr-CA" }), origin = field(provenance, "Caption origin", "select");
+    for (const [value, label] of [["unknown", "Unknown"], ["manual", "Manual captions"], ["automatic", "Automatic captions"]]) origin.append(el("option", label, { value }));
+    origin.value = "unknown"; provenance.append(el("p", "These details do not contact the video site. Different details on re-import are kept as another attribution.", { class: "muted" })); container.append(provenance);
+    let original = null, fileName = "source.txt", fileRead = 0, readingFile = false, captionFile = false, cueCount = 0, titleEdited = false; const epoch = dialogEpoch;
+    title.addEventListener("input", () => { titleEdited = true; });
+    const fileStatus = el("p", "Using pasted text", { class: "muted", role: "status" }); container.append(fileStatus);
+    const retainedFileStatus = () => original ? `Retained original: ${fileName}${captionFile ? ` · ${cueCount} cues with preserved timing` : ""}` : "Using pasted text";
+    file.onchange = async () => {
+      const read = ++fileRead, chosen = file.files[0]; readingFile = !!chosen; videoSection.inert = readingFile;
+      for (const control of [sourceUrl, language, origin]) control.disabled = !!chosen;
+      text.readOnly = !!chosen || !!original;
+      if (!chosen) { fileStatus.textContent = retainedFileStatus(); return; }
+      if (chosen.size > 512 * 1024) { $("dialog-error").textContent = "Choose a file of up to 512 KiB. Nothing was saved; your previous source is kept."; file.value = ""; readingFile = false; videoSection.inert = false; text.readOnly = !!original; fileStatus.textContent = retainedFileStatus(); for (const control of [sourceUrl, language, origin]) control.disabled = false; return; }
+      fileStatus.textContent = `Checking ${chosen.name}…`;
+      try { const bytes = new Uint8Array(await chosen.arrayBuffer()); new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+        const { toBase64 } = await import("./engine.js");
+        const preview = await rpc({ op: "inspect-intake", title: chosen.name.replace(/\.(txt|md|markdown|vtt|srt)$/i, "") || chosen.name, fileName: chosen.name, original: toBase64(bytes) });
+        if (read !== fileRead || epoch !== dialogEpoch || file.files[0] !== chosen) return;
+        original = bytes; text.value = preview.body; fileName = chosen.name; captionFile = !!preview.format; cueCount = preview.cueCount;
+        sourceUrl.value = ""; language.value = preview.language; origin.value = "unknown"; provenance.hidden = !captionFile; provenance.open = false;
+        if (!titleEdited) title.value = chosen.name.replace(/\.(txt|md|markdown|vtt|srt)$/i, "") || chosen.name;
+        text.readOnly = true; fileStatus.textContent = `Retained original: ${fileName}${captionFile ? ` · ${preview.cueCount} cues with preserved timing` : ""}`; $("dialog-error").textContent = ""; dialogDirty = true;
+      } catch (error) { if (read === fileRead && epoch === dialogEpoch) { file.value = ""; $("dialog-error").textContent = `${error.name === "TypeError" ? "Choose a valid UTF-8 file." : error.message} Nothing was saved. Your previous source is kept.`; } }
+      finally { if (read === fileRead) { readingFile = false; videoSection.inert = false; text.readOnly = !!original; fileStatus.textContent = retainedFileStatus(); for (const control of [sourceUrl, language, origin]) control.disabled = false; } }
+    };
+    container.append(button("Add to library", node => action(node, async () => { if (readingFile) throw Error("Wait for the selected file to finish loading"); if (!title.value.trim() || !text.value.trim()) throw Error("Give this source a title and some text"); const { toBase64 } = await import("./engine.js"); const input = { title: title.value, fileName, original: toBase64(original ?? new TextEncoder().encode(text.value)) }; if (captionFile) Object.assign(input, { sourceUrl: sourceUrl.value, language: language.value, captionOrigin: origin.value }); return rpc(operation("intake", input)); }, async result => { dialogDirty = false; dialog.close(); location.hash = `#item/source/${result.id}`; await refresh(); say(result.reused ? result.attributionAdded ? "Transcript attribution added; existing attributions retained" : "Source already saved; original retained" : "Source added to your library"); }), true));
+  });
+}
+function askDialog(seed) {
+  openDialog("Ask your library", container => {
+    container.append(el("p", "Ask a question of your reviewed Wiki pages. Your assistant will return claims linked to their evidence.")); const question = field(container, "Your question", "textarea", typeof seed === "string" ? seed : questionDraft, { maxlength: "1000", placeholder: "What connects these ideas?" });
+    question.addEventListener("input", () => { questionDraft = question.value; });
+    container.append(button("Ask", node => action(node, async () => { if (!question.value.trim()) throw Error("Enter a question"); const value = question.value; questionDraft = value; dialogDirty = false; dialog.close(); await runModel({ op: "ask", question: value }, openAnswer); }), true));
+  });
+}
+async function runModel(command, done) {
+  if (modelBusy) { say("Finish or cancel the current assistant task first."); return; }
+  renderModelFeedback();
+  if ($("task").querySelector("[data-task-result]")) { say("Open your completed result before starting another assistant task."); return; }
+  if (!navigateSafe()) return;
+  const origin = generation, originLibrary = catalog?.id; modelBusy = true;
+  const task = modelTaskView = { libraryId: originLibrary, sourceHash: command.sourceHash, state: "running", message: command.op === "ask" ? "Reading the relevant Wiki evidence…" : "Preparing proposed Wiki pages…" };
+  renderModelFeedback();
+  try { const result = await rpc({ ...command, vaultId: originLibrary }, ({ stage, request }) => {
+      if (modelTaskView !== task) return;
+      const labels = { extract: "Reading the source…", consolidate: "Organizing the evidence…", integrate: "Connecting to your Wiki…", rewrite: "Preparing a review…", ask: "Checking your question against the Wiki…" };
+      task.message = (labels[stage] ?? "Working with your evidence…") + (Number.isSafeInteger(request) && request > 0 ? ` Step ${request}.` : ""); renderModelFeedback();
+    });
+    await refresh(); if (catalog?.id !== originLibrary) { clearModelFeedback(); say("This result belongs to the previous library"); return; }
+    if (origin === generation && !reviewDirty && !dialog.open) { done(result); clearModelFeedback(); } else {
+      task.state = "ready"; task.message = "Your result is ready";
+      const open = button("Open result", () => {
+        if (catalog?.id !== originLibrary) { clearModelFeedback(); say("This result belongs to the previous library"); return; }
+        if (!navigateSafe()) return;
+        try { done(result); clearModelFeedback(); } catch (error) { task.error = error.message; renderModelFeedback(); }
+      });
+      open.dataset.taskResult = "true"; $("task").append(open); renderModelFeedback();
+    } }
+  catch (error) {
+    const stopped = task.cancelRequested && error.message === "Cancelled; no new proposal was saved";
+    task.state = stopped ? "stopped" : error.code === "SETUP" ? "setup" : "failed";
+    task.message = stopped ? "Assistant task stopped." : command.op === "ask" ? "Your question needs attention." : "Wiki preparation needs attention.";
+    task.error = stopped ? "" : error.message; renderModelFeedback();
+  }
+  finally { modelBusy = false; renderModelFeedback(); }
+}
+const answerViews = new Map();
+function openAnswer(answer) {
+  answerViews.set(answer.taskId, { libraryId: catalog?.id, answer });
+  while (answerViews.size > 8) answerViews.delete(answerViews.keys().next().value);
+  location.hash = `#answer/${answer.taskId}`;
+}
+function showAnswer(answer) {
+  heading("Answer from your Wiki", answer.question); main.append(el("pre", answer.text));
+  for (const citation of answer.citations) { const card = el("div", null, { class: "card" }); card.append(link("page", citation.pageId, citation.pageTitle), el("blockquote", citation.quote)); for (const proof of citation.sourceCitations) card.append(evidenceLink(proof)); main.append(card); }
+  const toolbar = el("div", null, { class: "toolbar" }); toolbar.append(button("Save finding", node => action(node, () => rpc(operation("save-finding", { taskId: answer.taskId })), result => { node.replaceWith(link("answer", result.id, "Open saved finding")); refresh().catch(fail); say("Finding saved in your library"); }), true), button("Create Wiki brief", () => openDialog("Create a Wiki brief", container => { const title = field(container, "Brief title", "text", answer.question.slice(0, 120), { maxlength: "120" }); container.append(button("Create proposal", node => action(node, () => rpc(operation("brief", { taskId: answer.taskId, title: title.value })), result => { dialogDirty = false; dialog.close(); location.hash = `#review/${result.id}`; refresh().catch(fail); }), true)); }))); main.append(toolbar); main.focus();
+}
+async function downloadBackup() { const { data } = await rpc({ op: "backup" }); const url = URL.createObjectURL(new Blob([data], { type: "application/x-tar" })), a = el("a", null, { href: url, download: `sourcegrove-${new Date().toISOString().slice(0, 10)}.tar` }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000); say("Backup prepared. Keep the downloaded file somewhere safe."); }
+async function settings(resume) {
+  if (!navigateSafe()) return;
+  let profile; try { profile = await rpc({ op: "settings" }); } catch (error) { fail(error); return; }
+  openDialog("Settings", container => {
+    container.append(el("h3", "Assistant"), el("p", "Use a locally installed Ollama model. Source text is sent only when you ask a question or prepare Wiki pages. No model is downloaded by Sourcegrove."));
+    const base = field(container, "Local Ollama address", "url", profile?.endpoint ?? "http://127.0.0.1:11434"), model = field(container, "Installed model", "select");
+    const choices = createModelChoices(profile), epoch = dialogEpoch;
+    const modelStatus = el("p", choices.state.message, { id: `model-status-${++sequence}`, role: "status", "aria-live": "polite", class: "muted" });
+    model.setAttribute("aria-describedby", modelStatus.id);
+    const advanced = el("details"); advanced.append(el("summary", "Request capacity")); const context = field(advanced, "Context size", "number", profile?.context ?? 8192, { min: "4096", max: "32768", step: "1024" });
+    const updateChoices = () => {
+      if (!dialog.open || epoch !== dialogEpoch) return;
+      const state = choices.state;
+      model.replaceChildren(el("option", state.items.length ? "Choose an installed model" : "Find installed models first", { value: "" }));
+      for (const item of state.items) model.append(el("option", item.name, { value: item.name }));
+      model.value = state.selected; model.disabled = !choices.available(); save.disabled = !choices.canSave(); modelStatus.textContent = state.message;
+    };
+    const find = button("Find installed models", async node => {
+      await action(node, async () => {
+        const pending = choices.refresh(base.value, address => rpc({ op: "models", endpoint: address }));
+        modelStatus.textContent = choices.state.message; await pending;
+      });
+      // Apply owned disabled states after action() restores its frozen controls.
+      updateChoices(); if (dialog.open && epoch === dialogEpoch) find.focus();
+    });
+    const save = button("Save assistant", node => action(node, () => rpc({ op: "configure", profile: { endpoint: base.value, model: choices.state.selected, context: Number(context.value) } }), () => { dialogDirty = false; dialog.close(); say("Assistant saved"); resume?.(); }), true);
+    base.addEventListener("input", () => { choices.changeAddress(base.value); updateChoices(); });
+    model.addEventListener("change", () => { choices.select(model.value); save.disabled = !choices.canSave(); });
+    container.append(modelStatus, find, save, advanced);
+    // The form is being constructed before showModal(); its initial state is known.
+    model.append(el("option", profile ? "Choose an installed model" : "Find installed models first", { value: "" }));
+    if (profile) model.append(el("option", profile.model, { value: profile.model }));
+    model.value = choices.state.selected; model.disabled = !choices.available(); save.disabled = !choices.canSave();
+    container.append(el("h3", "Your library"), el("p", "Your library is saved in this browser. You can download a backup anytime. Browser data may be cleared; keep regular backups."), button("Download backup", node => action(node, downloadBackup)));
+    const file = field(container, "Restore a Sourcegrove portable backup", "file", "", { accept: ".tar,.gz,.tgz,application/x-tar,application/gzip" });
+    container.append(button("Inspect backup", node => action(node, async () => { const source = file.files[0]; if (!source || source.size > 140 * 2 ** 20) throw Error("Choose a backup of up to 140 MiB"); return rpc({ op: "inspect-backup", data: await source.arrayBuffer() }); }, result => { dialogDirty = false; confirmation("Restore library", `Replace the current browser library with “${result.title}” (${result.total} library items, ${result.pending} pending reviews)? Download a backup of the current library first.`, "REPLACE THIS LIBRARY", async confirmation => { if (!navigateSafe()) throw Error("Save the current draft before restoring a library"); await rpc({ op: "restore", token: result.token, confirmation }); reviewDirty = false; graphViews.clear(); readingViews.clear(); answerViews.clear(); questionDraft = ""; clearModelFeedback(); $("search").value = ""; page = 0; generation++; await refresh(); location.hash = "#library"; await route(); say("Library restored"); }); })));
+    container.append(button("Publication history", () => { dialogDirty = false; dialog.close(); showHistory().catch(fail); }));
+  });
+}
+async function showHistory() { if (!navigateSafe()) return; const items = await rpc({ op: "history" }); viewCleanup?.(); viewCleanup = null; generation++; heading("Saved operations", "Publication history", "Undo checks the exact saved operation and refuses if later edits conflict."); for (const item of items.sort((a, b) => b.createdAt.localeCompare(a.createdAt))) { const card = el("div", null, { class: "card" }); card.append(el("p", `${item.kind} · ${new Date(item.createdAt).toLocaleString()}`), el("a", "Open proposal", { href: `#review/${item.reviewId}` })); if (item.kind !== "undo") card.append(button("Undo operation", () => confirmation("Undo operation", "Restore the page state from before this operation, if no later edits conflict.", "UNDO 1 OPERATION", async confirmation => { await rpc(operation("undo", { operationId: item.id, confirmation })); await refresh(); await showHistory(); }))); main.append(card); } if (!items.length) main.append(el("p", "No Wiki changes have been published yet.")); }
+$("add").onclick = addSource; $("ask").onclick = askDialog; $("settings").onclick = () => settings(); $("review").onclick = () => { location.hash = "#reviews"; }; $("backup").onclick = () => downloadBackup().catch(fail);
+$("cancel-task").onclick = () => { if (!modelBusy || !modelTaskView) return; worker.postMessage({ command: { op: "cancel" } }); modelTaskView.cancelRequested = true; modelTaskView.message = "Cancelling…"; renderModelFeedback(); };
+$("setup-task").onclick = () => settings().catch(fail);
+$("dismiss-task").onclick = () => { if (!modelBusy && ["failed", "setup", "stopped"].includes(modelTaskView?.state)) clearModelFeedback(); };
+try { catalog = await rpc({ op: "boot" }); for (const id of ["add", "ask", "settings", "backup", "review"]) $(id).disabled = false; await route(); main.dataset.startup = "ready"; if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => say("Offline app caching is unavailable. Your saved library remains in browser storage.")); }
+catch (error) { main.dataset.startup = "failed"; main.setAttribute("aria-busy", "false"); if ($("startup")) $("startup").replaceChildren(document.createTextNode(error.message)); else main.append(el("p", error.message, { role: "alert" })); main.append(button("Try opening again", () => location.reload())); }

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light"><meta name="theme-color" content="#111813">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' http://127.0.0.1:* http://[::1]:*; img-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>Sourcegrove · Your library</title><link rel="stylesheet" href="./style.css"><link rel="icon" href="./icon.svg" type="image/svg+xml">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="topbar">
+    <a class="brand" href="#library" aria-label="Sourcegrove Library"><img src="./icon.svg" width="28" height="28" alt="">Sourcegrove</a>
+    <nav aria-label="Main"><a href="#library" id="nav-library">Library</a><a href="#connections" id="nav-connections">Connections</a></nav>
+    <div class="actions"><button id="review" hidden disabled>Review <span id="review-count"></span></button><button id="settings" aria-label="Settings" disabled>Settings</button><button class="primary" id="add" disabled>Add source</button></div>
+  </header>
+  <div class="shell"><aside aria-label="Library navigator" id="navigator">
+    <div class="aside-title"><h2>Your library</h2><button id="ask" disabled>Ask</button></div>
+    <label for="search">Find in your library</label><input id="search" type="search" placeholder="Search titles…" maxlength="300" autocomplete="off">
+    <ul id="library-list" class="library-list"></ul><div id="pagination" class="pagination"></div>
+    <p class="storage-note">Saved in this browser.<br><button class="text-button" id="backup" disabled>Download a backup</button></p>
+  </aside><main id="content" tabindex="-1" aria-busy="true" data-startup="loading"><p class="eyebrow">Your personal research library</p><h1>A place for ideas to grow.</h1><p id="startup">Opening your library…</p><noscript>Enable JavaScript to open your local library.</noscript></main></div>
+  <div class="feedback">
+    <div class="notice" id="notice" role="status" aria-live="polite"></div>
+    <section id="task" class="task" aria-label="Assistant task" hidden><p id="task-status" role="status" aria-atomic="true"></p><p id="task-error" role="alert" hidden></p><button id="cancel-task">Cancel</button><button id="setup-task" hidden>Set up assistant</button><button id="dismiss-task" hidden>Dismiss</button></section>
+  </div>
+  <dialog id="dialog" aria-labelledby="dialog-title"><div class="dialog-header"><h2 id="dialog-title"></h2><button type="button" id="close-dialog" aria-label="Close dialog">×</button></div><div id="dialog-body"></div><div id="dialog-error" role="alert"></div></dialog>
+  <script type="module" src="./app.js"></script>
+</body></html>
