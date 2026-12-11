@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>Sourcegrove YouTube capture trial v2</title>
+  <style>
+    body { font: 18px/1.6 system-ui, sans-serif; max-width: 65ch; margin: auto; padding: 1rem; background: #111813; color: #edf0e8; }
+    a { color: #bed5ac; } button, a { min-height: 44px; }
+    button { font: inherit; margin: .5rem 0; padding: .5rem 1rem; }
+    textarea { box-sizing: border-box; width: 100%; min-height: 8rem; font: 14px/1.5 monospace; }
+    :focus-visible { outline: 3px solid #bed5ac; outline-offset: 3px; }
+    @media (forced-colors: active) { body { background: Canvas; color: CanvasText; } a { color: LinkText; } }
+  </style>
+</head>
+<body>
+<main>
+  <h1>YouTube capture trial v2</h1>
+  <p>This page prepares a bookmark you can use on YouTube. It needs no installation or server.</p>
+  <ol>
+    <li>Show the bookmarks bar from your browser's menu, or press <strong>Ctrl + Shift + B</strong> in Chromium on Windows/Linux.</li>
+    <li>Drag this link onto that bar: <a id="capture" href="#instructions">Capture loaded transcript rows v2</a>.</li>
+    <li>Open a YouTube video with captions, expand its description and click <strong>Show transcript</strong>. If that option is absent, try another video.</li>
+    <li>While on YouTube, click your new bookmark. Check the preview, then click <strong>OK</strong> to prepare a text download.</li>
+  </ol>
+  <p><strong>Updating?</strong> Delete your old capture bookmark and drag the v2 link onto the bar again. Refreshing this page does not update an existing bookmark.</p>
+  <p id="status" role="status">Preparing the bookmark…</p>
+  <noscript><p>JavaScript is needed to prepare the bookmark. Follow your browser policy; do not weaken it for this trial.</p></noscript>
+  <p>The capture contains only loaded transcript rows. Full-video coverage and track identity are unverified. Missing end times remain unknown. The text file does not provide Sourcegrove's caption-seeking feature.</p>
+  <details id="instructions">
+    <summary>Alternative to dragging</summary>
+    <p>Create a normal bookmark, edit its URL and replace it with all of the code below.</p>
+    <label for="code">Complete bookmark URL</label>
+    <textarea id="code" readonly spellcheck="false"></textarea>
+    <button id="select" type="button">Select bookmark URL</button>
+  </details>
+  <details>
+    <summary>Developer checks</summary>
+    <p>These checks use synthetic panels. They do not contact YouTube or establish real-video coverage.</p>
+    <button id="check-panels" type="button">Run panel checks</button>
+    <p id="check-status" role="status"></p>
+    <pre id="check-results" aria-label="Panel check results" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
+  </details>
+  <p>If nothing happens, or an error appears, report what you see. Browser policy may prohibit bookmarklets; do not change security settings.</p>
+</main>
+<script>
+// Explicit, observational probe only. No network, cookies, storage or site clicks.
+function captureLoadedTranscript(doc, pageUrl, capturedAt) {
+  const refuse = message => { throw Error(message); };
+  const url = new URL(pageUrl);
+  if (url.protocol !== "https:" || !["www.youtube.com", "youtube.com"].includes(url.hostname) || url.port || url.pathname !== "/watch") refuse("Open a desktop YouTube video page first.");
+  const videoId = url.searchParams.get("v");
+  if (!/^[A-Za-z0-9_-]{11}$/.test(videoId || "")) refuse("This page has no supported video identity.");
+  const watch = doc.querySelector("ytd-watch-flexy[video-id]");
+  if (!watch || watch.getAttribute("video-id") !== videoId) refuse("The video is still changing. Wait, reopen its transcript and try again.");
+  const isVisible = node => {
+    for (let current = node; current; current = current.parentElement) {
+      if (current.hidden || current.getAttribute("aria-hidden") === "true" || current.getAttribute("visibility") === "ENGAGEMENT_PANEL_VISIBILITY_HIDDEN") return false;
+      const style = doc.defaultView?.getComputedStyle?.(current);
+      if (style?.display === "none" || style?.visibility === "hidden") return false;
+    }
+    return true;
+  };
+  const panelSelector = ["engagement-panel-searchable-transcript", "PAmodern_transcript_view"].flatMap(id => [`[target-id="${id}"]`, `[data-target-id="${id}"]`]).join(",");
+  // One combined selector counts a node with both attributes only once.
+  const knownPanels = [...doc.querySelectorAll(panelSelector)], visiblePanels = knownPanels.filter(isVisible);
+  const loadedPanels = visiblePanels.filter(panel => panel.querySelectorAll("ytd-transcript-segment-renderer, transcript-segment-view-model").length > 0);
+  const panelCounts = () => `Panels: ${knownPanels.length} recognised, ${visiblePanels.length} visible, ${loadedPanels.length} with rows. Rows: ${doc.querySelectorAll("ytd-transcript-segment-renderer").length} classic, ${doc.querySelectorAll("transcript-segment-view-model").length} modern.`;
+  if (loadedPanels.length > 1) refuse(`Keep just one loaded transcript panel open, then try again. ${panelCounts()}`);
+  if (!loadedPanels.length) refuse(`Capture v2 could not recognise loaded transcript rows. If the transcript is open, report these counts. ${panelCounts()}`);
+  // Known empty placeholders are not transcript data. Never merge populated panels.
+  const panel = loadedPanels[0], classic = [...panel.querySelectorAll("ytd-transcript-segment-renderer")], modern = [...panel.querySelectorAll("transcript-segment-view-model")];
+  if (classic.length && modern.length) refuse("This transcript mixes renderer versions; capture was refused.");
+  const rows = classic.length ? classic : modern;
+  if (!rows.length) refuse("No supported transcript rows are loaded. Open the transcript and try again.");
+  if (rows.length > 4000) refuse("More than 4000 rows are loaded; no partial export was produced.");
+  const clock = label => {
+    if (!/^(?:\d{1,6}:)?\d{1,2}:[0-5]\d$/.test(label)) refuse("A row has an unsupported or missing timestamp; nothing was exported.");
+    const parts = label.split(":").map(Number);
+    if (parts.length === 3 && parts[1] > 59) refuse("A row has invalid minutes; nothing was exported.");
+    return parts.reduce((sum, part) => sum * 60 + part, 0) * 1000;
+  };
+  let previous = -1, textBytes = 0;
+  const languages = new Set(), segments = [];
+  for (const row of rows) {
+    if (!isVisible(row)) refuse("Some transcript rows are hidden; this page shape needs investigation.");
+    const stamps = [...row.querySelectorAll(classic.length ? ".segment-timestamp" : ".ytwTranscriptSegmentViewModelTimestamp")];
+    const textNodes = classic.length ? [...row.querySelectorAll(".segment-text")] : [...row.querySelectorAll('span[role="text"]')].filter(node => !node.closest(".ytwTranscriptSegmentViewModelTimestampA11yLabel, .ytwTranscriptSegmentViewModelTimestamp"));
+    if (stamps.length !== 1 || textNodes.length !== 1) refuse("A row has ambiguous text or timing; nothing was exported.");
+    const label = stamps[0].textContent.trim(), startMs = clock(label), text = textNodes[0].textContent;
+    if (!text.trim() || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text)) refuse("A row has empty text or unsupported controls; nothing was exported.");
+    for (const character of text) if (character.codePointAt(0) >= 0xd800 && character.codePointAt(0) <= 0xdfff) refuse("A row contains invalid Unicode; nothing was exported.");
+    if (startMs < previous) refuse("The transcript rows are out of order; nothing was exported.");
+    previous = startMs; textBytes += new TextEncoder().encode(text).length;
+    if (textBytes > 512 * 1024) refuse("The loaded transcript exceeds 512 KiB; no partial export was produced.");
+    const language = row.getAttribute("lang") || panel.getAttribute("lang") || "";
+    if (language) languages.add(language);
+    segments.push({ label, startMs, precision: "displayed-seconds", endMs: null, text });
+  }
+  if (languages.size > 1) refuse("The loaded rows mix language labels; choose one transcript and try again.");
+  const title = doc.querySelector("h1.ytd-watch-metadata yt-formatted-string")?.textContent || doc.title;
+  if (typeof title !== "string" || !title.trim() || title.length > 500) refuse("The page title is missing or too long.");
+  if (doc.querySelector("ytd-watch-flexy[video-id]")?.getAttribute("video-id") !== videoId) refuse("The video changed during capture; nothing was exported.");
+  const result = { format: "sourcegrove-capture-probe/1", method: "youtube-loaded-dom", capturedAt, videoId, sourceUrl: `https://www.youtube.com/watch?v=${videoId}`, title, language: [...languages][0] || "", captionOrigin: "unknown", coverage: "observed-only", trackBinding: "unverified", segments };
+  if (new TextEncoder().encode(JSON.stringify(result)).length > 512 * 1024) refuse("The capture record exceeds 512 KiB; nothing was exported.");
+  return result;
+}
+function captureAsText(record) {
+  const text = ["# Observed YouTube transcript sample", "", `Video: ${record.sourceUrl}`, `Title: ${JSON.stringify(record.title)}`, `Captured: ${record.capturedAt}`, `Method: ${record.method}`, "Coverage: only loaded rows; full-video coverage is UNVERIFIED.", "Track binding: UNVERIFIED. Caption origin: unknown. Cue ends: unknown.", `Observed language label: ${JSON.stringify(record.language)}`, `Observed rows: ${record.segments.length}`, ""];
+  for (const segment of record.segments) text.push(`[${segment.label}]`, ...segment.text.split(/\r\n?|\n/).map(line => `> ${line}`), "");
+  const output = text.join("\n");
+  if (new TextEncoder().encode(output).length > 512 * 1024) throw Error("The text export exceeds 512 KiB; nothing was exported.");
+  return output;
+}
+function runCaptureProbe() {
+  try {
+    const record = captureLoadedTranscript(document, location.href, new Date().toISOString()), text = captureAsText(record);
+    if (!confirm(`Capture v2: loaded transcript\n\n${record.title}\n${record.sourceUrl}\n${record.segments.length} rows: ${record.segments[0].label} to ${record.segments.at(-1).label}\n\nFirst observed text: ${record.segments[0].text.slice(0, 160)}\n\nOnly loaded rows were captured. Coverage and track binding are unverified. Cue ends and caption origin are unknown.\n\nDownload this observed sample as a text file?`)) return;
+    const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+    const a = document.createElement("a"); a.href = url; a.download = `sourcegrove-observed-${record.videoId}.txt`;
+    try { document.body.append(a); a.click(); } finally { a.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000); }
+  } catch (error) { alert(`Capture v2 did not export anything. ${error.message}`); }
+}
+function runCapturePanelChecks() {
+  const results = [], frames = [];
+  const check = (ok, message) => { if (!ok) throw Error(message); };
+  function fixture(attribute, identity, modern = true, options = {}) {
+    const frame = document.createElement("iframe"); frame.title = "Synthetic panel fixture"; frame.tabIndex = -1; frame.setAttribute("aria-hidden", "true"); frame.style.cssText = "position:absolute;left:-10000px;top:0;width:320px;height:200px"; document.body.append(frame); frames.push(frame);
+    const doc = frame.contentDocument; doc.title = "Synthetic";
+    const el = (tag, attrs = {}, text) => { const node = doc.createElement(tag); for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value); if (text !== undefined) node.textContent = text; return node; };
+    doc.body.append(el("ytd-watch-flexy", { "video-id": "D4uBfIe7SzA" }));
+    const panel = el("ytd-engagement-panel-section-list-renderer", { [attribute]: identity });
+    if (options.both) panel.setAttribute(attribute === "target-id" ? "data-target-id" : "target-id", identity);
+    if (options.hiddenAncestor) { const wrapper = el("div"); wrapper.style.display = "none"; wrapper.append(panel); doc.body.append(wrapper); } else doc.body.append(panel);
+    if (options.hidden) panel.hidden = true;
+    if (!options.empty) for (let index = 0; index < 2; index++) {
+      const row = el(modern ? "transcript-segment-view-model" : "ytd-transcript-segment-renderer");
+      row.append(el("span", { class: modern ? "ytwTranscriptSegmentViewModelTimestamp" : "segment-timestamp" }, "0:01"));
+      if (options.duplicateStamp) row.append(el("span", { class: modern ? "ytwTranscriptSegmentViewModelTimestamp" : "segment-timestamp" }, "0:02"));
+      if (modern) { const label = el("span", { class: "ytwTranscriptSegmentViewModelTimestampA11yLabel" }); label.append(el("span", { role: "text" }, "1 second")); row.append(label); }
+      row.append(el("span", modern ? { role: "text" } : { class: "segment-text" }, "Evidence 😀 repeats.")); panel.append(row);
+    }
+    return { doc, panel };
+  }
+  const get = doc => captureLoadedTranscript(doc, "https://www.youtube.com/watch?v=D4uBfIe7SzA", "2026-12-05T12:00:00.000Z");
+  const refuses = (action, pattern) => { let error; try { action(); } catch (caught) { error = caught; } check(error && pattern.test(error.message), "Expected refusal: " + pattern); };
+  try {
+    for (const attribute of ["target-id", "data-target-id"]) for (const identity of ["engagement-panel-searchable-transcript", "PAmodern_transcript_view"]) {
+      const sample = fixture(attribute, identity, identity === "PAmodern_transcript_view");
+      const captured = get(sample.doc); check(captured.segments.length === 2 && captured.segments.every(row => row.text === "Evidence 😀 repeats." && row.endMs === null), "Lost rows or timing uncertainty"); results.push(`PASS: ${attribute}=${identity}`);
+    }
+    check(get(fixture("target-id", "PAmodern_transcript_view", true, { both: true }).doc).segments.length === 2, "Double-counted one panel"); results.push("PASS: both attributes on one panel count once");
+    const active = fixture("data-target-id", "PAmodern_transcript_view"), extra = fixture("target-id", "engagement-panel-searchable-transcript", false);
+    extra.panel.hidden = true; active.doc.body.append(extra.panel); check(get(active.doc).segments.length === 2, "Hidden stale panel was selected"); extra.panel.hidden = false; refuses(() => get(active.doc), /one loaded transcript panel/); results.push("PASS: hidden stale panel excluded; distinct visible tracks refused");
+    const placeholder = fixture("data-target-id", "PAmodern_transcript_view", true, { empty: true }); extra.panel.hidden = false; placeholder.doc.body.append(extra.panel); check(get(placeholder.doc).segments.length === 2, "Empty placeholder blocked an observed track"); results.push("PASS: empty placeholder does not duplicate a loaded track");
+    refuses(() => get(fixture("target-id", "PAmodern_transcript_view", true, { hiddenAncestor: true }).doc), /0 visible/);
+    refuses(() => get(fixture("target-id", "PAmodern_transcript_view", true, { empty: true }).doc), /0 with rows/);
+    refuses(() => get(fixture("target-id", "PAmodern_transcript_view", true, { duplicateStamp: true }).doc), /ambiguous/);
+    results.push("PASS: hidden ancestors, empty rows and duplicate timestamps refuse");
+    results.push("UNTESTED: real YouTube, complete coverage, downloads and accessibility.");
+    return results;
+  } finally { for (const frame of frames) frame.remove(); }
+}
+const bookmarkUrl = "javascript:" + encodeURIComponent("void (()=>{\n" + [captureLoadedTranscript, captureAsText, runCaptureProbe].map(fn => fn.toString()).join("\n") + "\nrunCaptureProbe();\n})()");
+document.getElementById("capture").href = bookmarkUrl;
+document.getElementById("code").value = bookmarkUrl;
+document.getElementById("capture").addEventListener("click", event => { event.preventDefault(); document.getElementById("status").textContent = "Drag this link to your bookmarks bar, then click that bookmark while on YouTube."; });
+document.getElementById("select").addEventListener("click", () => { const code = document.getElementById("code"); code.focus(); code.select(); });
+document.getElementById("status").textContent = "Ready: v2. Replace any older capture bookmark with the green link.";
+document.getElementById("check-panels").addEventListener("click", event => {
+  const button = event.currentTarget; if (button.getAttribute("aria-disabled") === "true") return; button.setAttribute("aria-disabled", "true");
+  try { document.getElementById("check-results").textContent = runCapturePanelChecks().join("\n"); document.getElementById("check-status").textContent = "Synthetic panel checks passed; real YouTube remains unverified."; }
+  catch (error) { document.getElementById("check-results").textContent = error.message; document.getElementById("check-status").textContent = "Panel checks failed."; }
+  finally { button.setAttribute("aria-disabled", "false"); }
+});
+</script>
+</body>
+</html>
