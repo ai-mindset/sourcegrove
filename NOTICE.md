@@ -1,11 +1,13 @@
-# Attribution
+# Licence notices
 
-Sourcegrove is developed by ai-mindset.
-[Synthesis](https://github.com/the-strategy-unit/synthesis) is its predecessor
-and functional reference. Sourcegrove is an independent project; this attribution
-does not imply endorsement by the predecessor's maintainers.
+Sourcegrove is licensed under the [MIT licence](LICENSE). The build also includes:
 
-Sourcegrove is licensed under the [MIT license](LICENSE). The Synthesis MIT
-notice is retained in [licenses/Synthesis.MIT.txt](licenses/Synthesis.MIT.txt).
-Keep the applicable copyright and permission notices with copies or substantial
-portions of the respective work.
+- Odin's standard library and official WebAssembly JavaScript runtime:
+  [Zlib licence and copyright notice](licenses/Odin.Zlib.txt).
+- Compiler-runtime components:
+  [applicable licences and notices](licenses/Odin.compiler-rt.txt).
+- Material derived from Synthesis:
+  [MIT licence and copyright notice](licenses/Synthesis.MIT.txt).
+
+The optional yt-dlp executable and its local JavaScript runtime are installed
+separately and are not bundled with Sourcegrove.
