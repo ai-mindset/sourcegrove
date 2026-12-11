@@ -1,0 +1,288 @@
+{
+  "formatVersion": 1,
+  "title": "Sourcegrove — synthetic research workspace",
+  "nodes": [
+    {
+      "id": "feedback",
+      "title": "Feedback loops",
+      "type": "concept",
+      "body": "# Feedback loops\n\nA feedback loop returns information about a system’s output to influence its future input.\n\n## Working interpretation\n\nFeedback can stabilise a system when the response arrives in time and the response rule is suitable.\n\n## Investigate next\n\nAsk which variable is observed, who can respond and whether the delay changes the effect.\n\n## About this example\n\nThis is synthetic teaching content created for the Sourcegrove graph demonstration. Its citation refers to the teaching note below, not an external research publication.",
+      "citations": [
+        {
+          "quote": "A feedback loop returns information about a system’s output to influence its future input. Feedback can stabilise a system when the response arrives in time and the response rule is suitable.",
+          "claim": "Feedback can stabilise a system when the response arrives in time and the response rule is suitable.",
+          "sourceTitle": "Synthetic teaching note: Feedback loops",
+          "sourceHash": "3c91a78737f98fd15e1e101e7d23e210ebbe7088ce22de8383f690f5ceb22226"
+        }
+      ]
+    },
+    {
+      "id": "capacity",
+      "title": "Capacity limits",
+      "type": "concept",
+      "body": "# Capacity limits\n\nThroughput is constrained by a stage whose effective capacity is lower than incoming demand.\n\n## Working interpretation\n\nAccelerating an upstream stage can increase waiting work when a downstream stage remains constrained.\n\n## Investigate next\n\nCompare arrivals and completed work over the same period before claiming a bottleneck.\n\n## About this example\n\nThis is synthetic teaching content created for the Sourcegrove graph demonstration. Its citation refers to the teaching note below, not an external research publication.",
+      "citations": [
+        {
+          "quote": "Throughput is constrained by a stage whose effective capacity is lower than incoming demand. Accelerating an upstream stage can increase waiting work when a downstream stage remains constrained.",
+          "claim": "Accelerating an upstream stage can increase waiting work when a downstream stage remains constrained.",
+          "sourceTitle": "Synthetic teaching note: Capacity limits",
+          "sourceHash": "e5e63124926a47ec4ca43b6c0a46c44cc7b0787973ff5cb728e91facf94c16b5"
+        }
+      ]
+    },
+    {
+      "id": "review",
+      "title": "Evidence review",
+      "type": "concept",
+      "body": "# Evidence review\n\nReview connects a proposed claim to its source and checks whether the source supports the wording.\n\n## Working interpretation\n\nHuman review remains necessary when a suggested relationship changes the interpretation of evidence.\n\n## Investigate next\n\nRead the original passage and record where the claim is narrower or broader than its source.\n\n## About this example\n\nThis is synthetic teaching content created for the Sourcegrove graph demonstration. Its citation refers to the teaching note below, not an external research publication.",
+      "citations": [
+        {
+          "quote": "Review connects a proposed claim to its source and checks whether the source supports the wording. Human review remains necessary when a suggested relationship changes the interpretation of evidence.",
+          "claim": "Human review remains necessary when a suggested relationship changes the interpretation of evidence.",
+          "sourceTitle": "Synthetic teaching note: Evidence review",
+          "sourceHash": "90f639864aa99349334437f106d61549f05e744df96a2cd424349114e6095960"
+        }
+      ]
+    },
+    {
+      "id": "queue",
+      "title": "Review queues",
+      "type": "concept",
+      "body": "# Review queues\n\nA queue makes pending work visible but does not itself create capacity to complete that work.\n\n## Working interpretation\n\nAn increasing queue may reflect arrival rate, review effort, batching or an interrupted process.\n\n## Investigate next\n\nInvestigate the queue before interpreting its length as a measure of research quality.\n\n## About this example\n\nThis is synthetic teaching content created for the Sourcegrove graph demonstration. Its citation refers to the teaching note below, not an external research publication.",
+      "citations": [
+        {
+          "quote": "A queue makes pending work visible but does not itself create capacity to complete that work. An increasing queue may reflect arrival rate, review effort, batching or an interrupted process.",
+          "claim": "An increasing queue may reflect arrival rate, review effort, batching or an interrupted process.",
+          "sourceTitle": "Synthetic teaching note: Review queues",
+          "sourceHash": "f7d7d110d5526ecb70fd7730daf5c455d7a562f9135634482ce77904477b7615"
+        }
+      ]
+    },
+    {
+      "id": "provenance",
+      "title": "Provenance",
+      "type": "concept",
+      "body": "# Provenance\n\nProvenance records where a finding came from and which transformations produced it.\n\n## Working interpretation\n\nA useful research trail preserves source identity, exact passages and the revisions used by a claim.\n\n## Investigate next\n\nThis standalone snapshot preserves displayed citation metadata; it does not contain every original source file.\n\n## About this example\n\nThis is synthetic teaching content created for the Sourcegrove graph demonstration. Its citation refers to the teaching note below, not an external research publication.",
+      "citations": [
+        {
+          "quote": "Provenance records where a finding came from and which transformations produced it. A useful research trail preserves source identity, exact passages and the revisions used by a claim.",
+          "claim": "A useful research trail preserves source identity, exact passages and the revisions used by a claim.",
+          "sourceTitle": "Synthetic teaching note: Provenance",
+          "sourceHash": "32ecb2ea0ab1b1dade0c7bf6dfdb5b2d6dd04282352fc2f8433296d5deb695d9"
+        }
+      ]
+    },
+    {
+      "id": "trust",
+      "title": "Calibrated trust",
+      "type": "concept",
+      "body": "# Calibrated trust\n\nCalibrated trust means relying on a tool to the extent that its demonstrated capabilities justify.\n\n## Working interpretation\n\nExplanations and correction controls help a researcher inspect a result instead of treating a model score as certainty.\n\n## Investigate next\n\nDistinguish evidence of usefulness from confidence that merely sounds persuasive.\n\n## About this example\n\nThis is synthetic teaching content created for the Sourcegrove graph demonstration. Its citation refers to the teaching note below, not an external research publication.",
+      "citations": [
+        {
+          "quote": "Calibrated trust means relying on a tool to the extent that its demonstrated capabilities justify. Explanations and correction controls help a researcher inspect a result instead of treating a model score as certainty.",
+          "claim": "Explanations and correction controls help a researcher inspect a result instead of treating a model score as certainty.",
+          "sourceTitle": "Synthetic teaching note: Calibrated trust",
+          "sourceHash": "7363f10c15c1d304d9d100f8c285fb6d22e9501e4991f0b49f171494a03932b8"
+        }
+      ]
+    },
+    {
+      "id": "disagreement",
+      "title": "Productive disagreement",
+      "type": "concept",
+      "body": "# Productive disagreement\n\nTwo findings can appear to disagree because their populations, methods, time periods or definitions differ.\n\n## Working interpretation\n\nComparing conditions can reveal a boundary of applicability rather than a simple true-or-false conflict.\n\n## Investigate next\n\nUse the relationship explanation to identify what would need checking in the original sources.\n\n## About this example\n\nThis is synthetic teaching content created for the Sourcegrove graph demonstration. Its citation refers to the teaching note below, not an external research publication.",
+      "citations": [
+        {
+          "quote": "Two findings can appear to disagree because their populations, methods, time periods or definitions differ. Comparing conditions can reveal a boundary of applicability rather than a simple true-or-false conflict.",
+          "claim": "Comparing conditions can reveal a boundary of applicability rather than a simple true-or-false conflict.",
+          "sourceTitle": "Synthetic teaching note: Productive disagreement",
+          "sourceHash": "db402e694aa8c97748beb194c358f24d67dc71cad7d9f907c08149a0702aaba7"
+        }
+      ]
+    },
+    {
+      "id": "analogy",
+      "title": "Cross-domain analogy",
+      "type": "concept",
+      "body": "# Cross-domain analogy\n\nAn analogy highlights a shared structure while leaving important differences open to examination.\n\n## Working interpretation\n\nA similar feedback pattern in two domains does not establish an identical causal mechanism.\n\n## Investigate next\n\nFollow the linked concepts and look for a condition that breaks the analogy.\n\n## About this example\n\nThis is synthetic teaching content created for the Sourcegrove graph demonstration. Its citation refers to the teaching note below, not an external research publication.",
+      "citations": [
+        {
+          "quote": "An analogy highlights a shared structure while leaving important differences open to examination. A similar feedback pattern in two domains does not establish an identical causal mechanism.",
+          "claim": "A similar feedback pattern in two domains does not establish an identical causal mechanism.",
+          "sourceTitle": "Synthetic teaching note: Cross-domain analogy",
+          "sourceHash": "912451ae0ac10385c4b40fa889f35bbba06435db9397c552af370e50aa0c069c"
+        }
+      ]
+    },
+    {
+      "id": "local",
+      "title": "Local AI workflow",
+      "type": "concept",
+      "body": "# Local AI workflow\n\nA local workflow keeps explicit control over provider choice, data transfer and installed models.\n\n## Working interpretation\n\nA loopback endpoint alone does not demonstrate that every component operates without outbound networking.\n\n## Investigate next\n\nQualify the application and model server separately before making an offline claim.\n\n## About this example\n\nThis is synthetic teaching content created for the Sourcegrove graph demonstration. Its citation refers to the teaching note below, not an external research publication.",
+      "citations": [
+        {
+          "quote": "A local workflow keeps explicit control over provider choice, data transfer and installed models. A loopback endpoint alone does not demonstrate that every component operates without outbound networking.",
+          "claim": "A loopback endpoint alone does not demonstrate that every component operates without outbound networking.",
+          "sourceTitle": "Synthetic teaching note: Local AI workflow",
+          "sourceHash": "f8affdec2f07f193211015aaa4a9e20e53d7ec8fedeb9aed079d45f83d543e95"
+        }
+      ]
+    },
+    {
+      "id": "team",
+      "title": "Field research team",
+      "type": "entity",
+      "body": "# Field research team\n\nThis synthetic team gathers documents, compares findings and produces a short research brief.\n\n## Working interpretation\n\nThe team needs to resume an investigation without losing selected evidence, reading position or review drafts.\n\n## Investigate next\n\nUse this page as a concrete actor when exploring the connection between reading and review.\n\n## About this example\n\nThis is synthetic teaching content created for the Sourcegrove graph demonstration. Its citation refers to the teaching note below, not an external research publication.",
+      "citations": [
+        {
+          "quote": "This synthetic team gathers documents, compares findings and produces a short research brief. The team needs to resume an investigation without losing selected evidence, reading position or review drafts.",
+          "claim": "The team needs to resume an investigation without losing selected evidence, reading position or review drafts.",
+          "sourceTitle": "Synthetic teaching note: Field research team",
+          "sourceHash": "99ef56cf6682ee8ddaaf0959a1bbd2cdeda27161cc287672ccd93bc4179913ff"
+        }
+      ]
+    },
+    {
+      "id": "synthesis",
+      "title": "When faster intake creates review debt",
+      "type": "synthesis",
+      "body": "# When faster intake creates review debt\n\nThe teaching example connects capacity, queues and evidence review to frame a research question.\n\n## Working interpretation\n\nFaster document intake can increase review debt if the review stage cannot absorb the additional work.\n\n## Investigate next\n\nThis is a synthetic hypothesis to investigate, not a general empirical result or an automatic recommendation.\n\n## About this example\n\nThis is synthetic teaching content created for the Sourcegrove graph demonstration. Its citation refers to the teaching note below, not an external research publication.",
+      "citations": [
+        {
+          "quote": "The teaching example connects capacity, queues and evidence review to frame a research question. Faster document intake can increase review debt if the review stage cannot absorb the additional work.",
+          "claim": "Faster document intake can increase review debt if the review stage cannot absorb the additional work.",
+          "sourceTitle": "Synthetic teaching note: When faster intake creates review debt",
+          "sourceHash": "1c3050defe5dd6590109e5e38248da050c8d299157ee2cee46488e231384a17d"
+        }
+      ]
+    },
+    {
+      "id": "orphan",
+      "title": "An open research question",
+      "type": "synthesis",
+      "body": "# An open research question\n\nWhat evidence would show that a saved reading trail improves the quality of a research brief?\n\n## Working interpretation\n\nAn unanswered question can be useful knowledge even before a reviewed relationship has been established.\n\n## Investigate next\n\nThis deliberately isolated page remains available through the graph and complete page list.\n\n## About this example\n\nThis is synthetic teaching content created for the Sourcegrove graph demonstration. Its citation refers to the teaching note below, not an external research publication.",
+      "citations": [
+        {
+          "quote": "What evidence would show that a saved reading trail improves the quality of a research brief? An unanswered question can be useful knowledge even before a reviewed relationship has been established.",
+          "claim": "An unanswered question can be useful knowledge even before a reviewed relationship has been established.",
+          "sourceTitle": "Synthetic teaching note: An open research question",
+          "sourceHash": "bd6d834b170953a42e693cf18771685a3ce7ddac7935118678dd3c671a7669e2"
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "feedback",
+      "to": "capacity",
+      "type": "mechanistic",
+      "explanation": "Feedback can reveal when a process is approaching a capacity limit.",
+      "significance": "Use the linked Wiki pages and their teaching passages to inspect this connection.",
+      "stale": false
+    },
+    {
+      "from": "capacity",
+      "to": "queue",
+      "type": "causal_hypothesis",
+      "explanation": "A constrained stage may explain a growing queue; compare arrival and completion rates.",
+      "significance": "Use the linked Wiki pages and their teaching passages to inspect this connection.",
+      "stale": false
+    },
+    {
+      "from": "queue",
+      "to": "review",
+      "type": "depends_on",
+      "explanation": "A review queue depends on reviewers completing the pending work.",
+      "significance": "Use the linked Wiki pages and their teaching passages to inspect this connection.",
+      "stale": false
+    },
+    {
+      "from": "review",
+      "to": "provenance",
+      "type": "depends_on",
+      "explanation": "Checking a proposed claim requires a path back to its evidence.",
+      "significance": "Use the linked Wiki pages and their teaching passages to inspect this connection.",
+      "stale": false
+    },
+    {
+      "from": "provenance",
+      "to": "trust",
+      "type": "supports",
+      "explanation": "Inspectable evidence can support appropriately calibrated reliance.",
+      "significance": "Use the linked Wiki pages and their teaching passages to inspect this connection.",
+      "stale": false
+    },
+    {
+      "from": "trust",
+      "to": "review",
+      "type": "causal_hypothesis",
+      "explanation": "Effective review may support calibrated trust, closing this conceptual cycle.",
+      "significance": "Use the linked Wiki pages and their teaching passages to inspect this connection.",
+      "stale": false
+    },
+    {
+      "from": "disagreement",
+      "to": "synthesis",
+      "type": "supports",
+      "explanation": "Examining differing conditions can refine the proposed synthesis.",
+      "significance": "Use the linked Wiki pages and their teaching passages to inspect this connection.",
+      "stale": false
+    },
+    {
+      "from": "analogy",
+      "to": "feedback",
+      "type": "analogous",
+      "explanation": "Feedback is a candidate shared structure; the analogy still needs boundaries.",
+      "significance": "Use the linked Wiki pages and their teaching passages to inspect this connection.",
+      "stale": false
+    },
+    {
+      "from": "local",
+      "to": "team",
+      "type": "shared_constraint",
+      "explanation": "The workflow and the team share a need for explicit data-transfer control.",
+      "significance": "Use the linked Wiki pages and their teaching passages to inspect this connection.",
+      "stale": false
+    },
+    {
+      "from": "team",
+      "to": "review",
+      "type": "wiki_link",
+      "explanation": "The research team uses the evidence-review process; no stronger typed claim is made.",
+      "significance": "Use the linked Wiki pages and their teaching passages to inspect this connection.",
+      "stale": false
+    },
+    {
+      "from": "synthesis",
+      "to": "capacity",
+      "type": "research_gap",
+      "explanation": "The hypothesis needs measured review capacity before it can be evaluated.",
+      "significance": "Use the linked Wiki pages and their teaching passages to inspect this connection.",
+      "stale": true
+    },
+    {
+      "from": "review",
+      "to": "synthesis",
+      "type": "supports",
+      "explanation": "A reviewed body of evidence is needed before publishing the hypothesis.",
+      "significance": "Use the linked Wiki pages and their teaching passages to inspect this connection.",
+      "stale": false
+    },
+    {
+      "from": "synthesis",
+      "to": "queue",
+      "type": "temporal",
+      "explanation": "Review debt describes accumulation over time, not merely a static queue.",
+      "significance": "Use the linked Wiki pages and their teaching passages to inspect this connection.",
+      "stale": false
+    },
+    {
+      "from": "local",
+      "to": "provenance",
+      "type": "supports",
+      "explanation": "Explicit local processing can make the transformation history easier to inspect.",
+      "significance": "Use the linked Wiki pages and their teaching passages to inspect this connection.",
+      "stale": false
+    }
+  ]
+}

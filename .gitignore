@@ -1,48 +1,78 @@
-# Dependencies and generated output. Keep lockfiles tracked.
-node_modules/
-.cache/
-/build/
-/dist/
-/coverage/
-*.tsbuildinfo
-*.log
-*.tmp
+# Ignore everything unless explicitly allowed below, at every directory depth.
+# New packages, browser assets, documentation and fixtures need deliberate opt-in.
+# Builds, dependencies, models, imports, libraries, exports, and credentials stay
+# ignored.
+# These rules do not remove files that Git already tracks.
+*
 
-# Credentials and machine-local configuration.
-.env
-.env.*
-!.env.example
-credentials/
-secrets/
-*.key
-*.pem
-*.p12
-*.pfx
+# Repository entry points and project documentation.
+!/LICENSE
+!/NOTICE.md
+!/README.md
+!/build.odin
 
-# Private application data and exports.
-/data/
-/private/
-/vault/
-/vaults/
-/.sourcegrove-data/
-/exports/
-/backups/
-*.db
-*.db-shm
-*.db-wal
-*.sqlite
-*.sqlite-shm
-*.sqlite-wal
+# Odin application and unit tests: only the existing package directories.
+!/src/
+!/src/compiler/
+!/src/core/
+!/src/layout/
+!/src/model/
+!/src/portable/
+!/src/research/
+!/src/transcript/
+!/src/wasm/
+!/src/youtube/
+!/src/*/*.odin
+!/src/layout/README.md
+!/src/model/demo.json
 
-# Local tool configuration.
-.agents/
-.aws/
-.codex/
-.gstack/
-.ssh/
+# Odin tooling and its tests; no generated executables or downloaded tools.
+!/tools/
+!/tools/local/
+!/tools/task/
+!/tools/*/*.odin
 
-# Editor and operating-system files.
-.DS_Store
-Thumbs.db
-*.swp
-*.swo
+# Semantic browser shell and active platform adapters.
+!/web/
+!/web/app.js
+!/web/draft-save.js
+!/web/engine.js
+!/web/icon.svg
+!/web/index.html
+!/web/model-choices.js
+!/web/provider.js
+!/web/requests.js
+!/web/storage.js
+!/web/style.css
+!/web/sw.js
+!/web/video.js
+!/web/worker.js
+
+# Retained extractor candidate: source only, excluded from active builds.
+!/web/video-extractor.js
+!/web/extractor/
+!/web/extractor/frame.js
+!/web/extractor/index.html
+!/web/extractor/runtime.js
+!/web/extractor/transport.js
+
+# Browser regressions and known synthetic fixtures, never personal captures.
+!/tests/
+!/tests/browser/
+!/tests/browser/capture.html
+!/tests/browser/index.html
+!/tests/browser/suite.js
+!/tests/fixtures/
+!/tests/fixtures/local-extractor.odin
+!/tests/fixtures/policy.md
+
+# Maintained documentation and complete licence texts.
+!/docs/
+!/docs/ARCHITECTURE.md
+!/docs/TESTING.md
+!/licenses/
+!/licenses/*.txt
+
+# Dotfiles remain local even in an allowed directory. Only this file is shared.
+.*
+!/.gitignore
